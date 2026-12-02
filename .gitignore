@@ -1,0 +1,21 @@
+# Local database symlink and SQL dumps
+database/aurum.sqlite
+database/*.sqlite
+database/*.sqlite3
+database/*.sql
+database/*.sql.gz
+
+# Environment and local secrets
+.env
+.env.*
+
+# Logs and temporary files
+*.log
+node_modules/
+
+# OS & Editor files
+.DS_Store
+*.swp
+*.swo
+.vscode/
+.idea/
