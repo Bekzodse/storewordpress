@@ -26,12 +26,22 @@ function jl_register_settings() {
     register_setting('jl_settings_group', 'jl_buyback_585');
     register_setting('jl_settings_group', 'jl_buyback_585_note');
 
-    register_setting('jl_settings_group', 'jl_tg_token');
-    register_setting('jl_settings_group', 'jl_tg_chat_id');
+    $preserve_masked_secret = static function ($opt_name) {
+        return static function ($val) use ($opt_name) {
+            $clean = trim(sanitize_text_field((string) $val));
+            if ($clean !== '' && class_exists('\Aurum\Core\WooCommerce\StripeSecurityService') && \Aurum\Core\WooCommerce\StripeSecurityService::is_masked_placeholder($clean)) {
+                return (string) get_option($opt_name, '');
+            }
+            return $clean;
+        };
+    };
+
+    register_setting('jl_settings_group', 'jl_tg_token', ['sanitize_callback' => $preserve_masked_secret('jl_tg_token')]);
+    register_setting('jl_settings_group', 'jl_tg_chat_id', ['sanitize_callback' => 'sanitize_text_field']);
 
     // Google OAuth 2.0 Credentials
-    register_setting('jl_settings_group', 'jl_google_client_id');
-    register_setting('jl_settings_group', 'jl_google_client_secret');
+    register_setting('jl_settings_group', 'jl_google_client_id', ['sanitize_callback' => 'sanitize_text_field']);
+    register_setting('jl_settings_group', 'jl_google_client_secret', ['sanitize_callback' => $preserve_masked_secret('jl_google_client_secret')]);
 
     // 10% Welcome Discount Controls
     register_setting('jl_settings_group', 'jl_welcome_discount_enabled');
@@ -42,9 +52,9 @@ function jl_register_settings() {
 
 function jl_render_admin_settings_page() {
     ?>
-    <div class="wrap">
+    <div class="wrap jl-settings-wrap">
         <h1>💎 Fine Jewelry Store Settings</h1>
-        <form method="post" action="options.php">
+        <form method="post" action="options.php" class="jl-settings-card">
             <?php settings_fields('jl_settings_group'); ?>
             <?php do_settings_sections('jl_settings_group'); ?>
 
@@ -101,8 +111,14 @@ function jl_render_admin_settings_page() {
                 <tr>
                     <th>Telegram Bot Token</th>
                     <td>
-                        <input type="password" name="jl_tg_token" value="<?php echo esc_attr(get_option('jl_tg_token', '')); ?>" class="regular-text" autocomplete="new-password" placeholder="Recommended: set AURUM_TG_TOKEN in server env">
-                        <p class="description">For production security, set <code>AURUM_TG_TOKEN</code>, <code>AURUM_TG_CHAT_ID</code>, and <code>AURUM_WEBHOOK_SECRET</code> via environment variables or <code>wp-config.php</code> constants.</p>
+                        <?php
+                        $raw_tg = (string) get_option('jl_tg_token', '');
+                        $masked_tg = class_exists('\Aurum\Core\WooCommerce\StripeSecurityService')
+                            ? \Aurum\Core\WooCommerce\StripeSecurityService::mask_secret($raw_tg)
+                            : ($raw_tg !== '' ? str_repeat('•', 16) : '');
+                        ?>
+                        <input type="password" name="jl_tg_token" value="<?php echo esc_attr($masked_tg); ?>" class="regular-text" autocomplete="new-password" placeholder="Recommended: set AURUM_TG_TOKEN in server env">
+                        <p class="description">Masked on display. For production security, set <code>AURUM_TG_TOKEN</code>, <code>AURUM_TG_CHAT_ID</code>, and <code>AURUM_WEBHOOK_SECRET</code> via environment variables or <code>wp-config.php</code> constants.</p>
                     </td>
                 </tr>
                 <tr>
@@ -144,7 +160,13 @@ function jl_render_admin_settings_page() {
                 <tr>
                     <th>Google Client Secret</th>
                     <td>
-                        <input type="password" name="jl_google_client_secret" value="<?php echo esc_attr(get_option('jl_google_client_secret', '')); ?>" class="regular-text" autocomplete="new-password" placeholder="GOCSPX-...">
+                        <?php
+                        $raw_gs = (string) get_option('jl_google_client_secret', '');
+                        $masked_gs = class_exists('\Aurum\Core\WooCommerce\StripeSecurityService')
+                            ? \Aurum\Core\WooCommerce\StripeSecurityService::mask_secret($raw_gs)
+                            : ($raw_gs !== '' ? str_repeat('•', 16) : '');
+                        ?>
+                        <input type="password" name="jl_google_client_secret" value="<?php echo esc_attr($masked_gs); ?>" class="regular-text" autocomplete="new-password" placeholder="GOCSPX-...">
                     </td>
                 </tr>
 

@@ -31,13 +31,27 @@ function jl_validate_uploaded_image($file) {
     if (!empty($file['size']) && (int) $file['size'] > $max_bytes) {
         return new WP_Error('file_too_large', 'Image size exceeds the 8 MB limit.', ['status' => 422]);
     }
-    // 1. Validate explicit file extension allowlist
-    $ext = strtolower(pathinfo((string) ($file['name'] ?? ''), PATHINFO_EXTENSION));
+    // 1. Validate filename safety (no null bytes or dangerous double extensions) & allowlist
+    $raw_name = (string) ($file['name'] ?? '');
+    if (strpos($raw_name, "\0") !== false || preg_match('/\.(php\d*|phtml|phar|cgi|pl|py|sh|exe|bat|cmd|js|mjs|html?|svg|xml)\./i', $raw_name)) {
+        return new WP_Error('invalid_filename', 'Potentially unsafe filename rejected.', ['status' => 422]);
+    }
+    $ext = strtolower(pathinfo($raw_name, PATHINFO_EXTENSION));
     if (!in_array($ext, ['jpg', 'jpeg', 'jpe', 'png', 'webp', 'gif'], true)) {
         return new WP_Error('invalid_mime', 'Invalid file extension. Allowed: JPG, PNG, WEBP, GIF.', ['status' => 422]);
     }
-    // 2. Validate WordPress MIME & extension check
-    $check = wp_check_filetype_and_ext($file['tmp_name'], $file['name'], jl_allowed_image_mimes());
+    // 2. Validate fileinfo binary MIME & WordPress extension match
+    if (function_exists('finfo_open')) {
+        $finfo = @finfo_open(FILEINFO_MIME_TYPE);
+        $f_mime = $finfo ? (string) @finfo_file($finfo, $file['tmp_name']) : '';
+        if ($finfo) {
+            @finfo_close($finfo);
+        }
+        if ($f_mime !== '' && !in_array($f_mime, ['image/jpeg', 'image/png', 'image/webp', 'image/gif'], true)) {
+            return new WP_Error('invalid_mime', 'Uploaded file MIME signature is not an allowed image format.', ['status' => 422]);
+        }
+    }
+    $check = wp_check_filetype_and_ext($file['tmp_name'], $raw_name, jl_allowed_image_mimes());
     if (empty($check['type']) || strpos($check['type'], 'image/') !== 0) {
         return new WP_Error('invalid_mime', 'Only JPG, PNG, WEBP, and GIF images are allowed.', ['status' => 422]);
     }

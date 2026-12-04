@@ -49,7 +49,11 @@ function jl_enqueue_aurum_admin_assets($hook) {
 function jl_admin_render_styles() {
     ?>
     <style>
-        .jl-adm-wrap { max-width: 1380px; }
+        .jl-adm-wrap { max-width: 1380px; width: 100%; margin: 10px 0 0 0 !important; padding-right: 16px; box-sizing: border-box; overflow-x: clip; }
+        .jl-adm-wrap *, .jl-adm-wrap *::before, .jl-adm-wrap *::after { box-sizing: border-box; }
+        .jl-adm-wrap code, .jl-adm-card code { overflow-wrap: anywhere; word-break: break-word; }
+        .jl-adm-db-layout a { min-width: 0; gap: 8px; }
+        .jl-adm-db-layout a span:first-child { min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
         .jl-adm-kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr)); gap: 14px; margin: 16px 0 22px; }
         .jl-adm-kpi { background: #fff; border: 1px solid #dcdcde; border-left: 4px solid #7A1626; border-radius: 8px; padding: 15px; box-shadow: 0 2px 6px rgba(0,0,0,0.03); }
         .jl-adm-kpi--green { border-left-color: #15803d; }
@@ -59,7 +63,12 @@ function jl_admin_render_styles() {
         .jl-adm-kpi-label { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: #646970; font-weight: 600; }
         .jl-adm-kpi-val { font-size: 24px; font-weight: 700; color: #1d2327; margin-top: 5px; }
         .jl-adm-kpi-sub { font-size: 12px; color: #646970; margin-top: 4px; }
-        .jl-adm-card { background: #fff; border: 1px solid #dcdcde; border-radius: 8px; padding: 18px; margin-bottom: 20px; }
+        .jl-adm-card { background: #fff; border: 1px solid #dcdcde; border-radius: 8px; padding: 18px; margin-bottom: 20px; min-width: 0; max-width: 100%; }
+        .jl-adm-table-wrap { width: 100%; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; border-radius: 6px; }
+        .jl-adm-table-wrap > table.widefat { width: 100%; margin: 0; }
+        .jl-adm-table-wrap > table.widefat th { white-space: nowrap; }
+        .jl-adm-db-layout { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 18px; align-items: start; }
+        .jl-adm-db-layout > * { min-width: 0; }
         .jl-adm-grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
         .jl-adm-grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
         .jl-adm-grid4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
@@ -78,7 +87,7 @@ function jl_admin_render_styles() {
         .jl-adm-gallery-strip { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
         .jl-adm-gallery-item { position: relative; border: 1px solid #dcdcde; border-radius: 6px; padding: 4px; background: #f8fafc; text-align: center; }
         .jl-adm-gallery-item img { width: 68px; height: 68px; object-fit: cover; border-radius: 4px; display: block; }
-        .jl-adm-pager { display: flex; gap: 6px; margin-top: 14px; align-items: center; }
+        .jl-adm-pager { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; align-items: center; }
         .jl-adm-checklist { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; max-height: 360px; overflow-y: auto; border: 1px solid #e2e8f0; border-radius: 6px; padding: 12px; background: #fafafa; }
         .jl-adm-checklist label { display: flex; align-items: center; gap: 6px; font-size: 12.5px; background: #fff; padding: 6px 8px; border: 1px solid #e5e7eb; border-radius: 5px; }
         .jl-adm-bars { display: flex; align-items: flex-end; gap: 6px; height: 140px; padding: 12px 8px 4px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; }
@@ -87,7 +96,18 @@ function jl_admin_render_styles() {
         .jl-adm-bar-lbl { font-size: 10px; color: #646970; margin-top: 4px; }
         .jl-adm-toggle-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
         .jl-adm-toggle-item { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 1px solid #e2e8f0; border-radius: 6px; background: #f8fafc; font-weight: 600; font-size: 13px; }
-        @media (max-width: 960px) { .jl-adm-grid2, .jl-adm-grid3, .jl-adm-grid4 { grid-template-columns: 1fr; } }
+        @media (max-width: 960px) { .jl-adm-grid2, .jl-adm-grid3, .jl-adm-grid4, .jl-adm-db-layout { grid-template-columns: minmax(0, 1fr); } }
+        @media (max-width: 782px) {
+            .jl-adm-wrap { margin-right: 0 !important; padding-right: 10px; }
+            .jl-adm-card { padding: 14px; }
+            .jl-adm-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+            .jl-adm-toolbar > * { flex: 1 1 170px; min-width: 0 !important; max-width: 100%; }
+            .jl-adm-toolbar input[type="search"], .jl-adm-toolbar input[type="text"], .jl-adm-toolbar input[type="date"], .jl-adm-toolbar select { min-height: 42px; min-width: 0 !important; width: 100%; }
+            .jl-adm-wrap .button, .jl-adm-wrap button.button, .jl-adm-wrap input[type="submit"].button { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+        }
+        @media (max-width: 479px) {
+            .jl-adm-kpi-grid { grid-template-columns: minmax(0, 1fr); }
+        }
     </style>
     <script>
         jQuery(function($) {
@@ -232,6 +252,7 @@ function jl_admin_page_dashboard() {
                     <h2 style="margin:0;">Registered Clients Overview (<?php echo (int) $client_stats['total_clients']; ?>)</h2>
                     <a class="button button-small" href="<?php echo esc_url(admin_url('admin.php?page=aurum-customers')); ?>">Manage All Clients →</a>
                 </div>
+                <div class="jl-adm-table-wrap">
                 <table class="widefat striped">
                     <thead><tr><th>Client</th><th>Email / Phone</th><th>Auth</th><th>10% Welcome</th><th>Registered</th><th>Action</th></tr></thead>
                     <tbody>
@@ -276,6 +297,7 @@ function jl_admin_page_dashboard() {
                         <?php endforeach; ?>
                     </tbody>
                 </table>
+                </div>
             </div>
 
             <div class="jl-adm-card">
@@ -378,6 +400,7 @@ function jl_admin_page_dashboard() {
         <div class="jl-adm-grid2">
             <div class="jl-adm-card">
                 <h2>Recent Orders &amp; Payments</h2>
+                <div class="jl-adm-table-wrap">
                 <table class="widefat striped">
                     <thead><tr><th>Order</th><th>Customer</th><th>Amount (USD)</th><th>Status</th><th>Date</th></tr></thead>
                     <tbody>
@@ -395,12 +418,14 @@ function jl_admin_page_dashboard() {
                         <?php endforeach; ?>
                     </tbody>
                 </table>
+                </div>
             </div>
 
             <div class="jl-adm-card">
                 <h2>Best-Selling &amp; Low-Stock Products</h2>
                 <h3 style="margin-top:0;">Best-Selling Products</h3>
-                <table class="widefat striped" style="margin-bottom:14px;">
+                <div class="jl-adm-table-wrap" style="margin-bottom:14px;">
+                <table class="widefat striped">
                     <thead><tr><th>SKU</th><th>Product</th><th>Sales</th><th>Price (USD)</th></tr></thead>
                     <tbody>
                         <?php foreach (array_slice($exec['best_sellers'], 0, 5) as $bs) : ?>
@@ -413,8 +438,10 @@ function jl_admin_page_dashboard() {
                         <?php endforeach; ?>
                     </tbody>
                 </table>
+                </div>
 
                 <h3>Low-Stock / Out-of-Stock Alerts (<?php echo (int) $exec['low_stock_count']; ?>)</h3>
+                <div class="jl-adm-table-wrap">
                 <table class="widefat striped">
                     <thead><tr><th>SKU</th><th>Product</th><th>Stock</th></tr></thead>
                     <tbody>
@@ -430,6 +457,7 @@ function jl_admin_page_dashboard() {
                         <?php endforeach; ?>
                     </tbody>
                 </table>
+                </div>
             </div>
         </div>
 
@@ -447,6 +475,7 @@ function jl_admin_page_dashboard() {
 
         <div class="jl-adm-card">
             <h2>Applied Database Migrations</h2>
+            <div class="jl-adm-table-wrap">
             <table class="widefat striped">
                 <thead><tr><th>ID</th><th>Migration Key</th><th>Batch</th><th>Executed At</th></tr></thead>
                 <tbody>
@@ -460,6 +489,7 @@ function jl_admin_page_dashboard() {
                     <?php endforeach; ?>
                 </tbody>
             </table>
+            </div>
             <form method="post" style="margin-top:14px;">
                 <?php wp_nonce_field('jl_dashboard_maint'); ?>
                 <button type="submit" name="jl_run_maintenance" value="1" class="button button-primary">Verify Migrations &amp; Sync All Data</button>
@@ -726,6 +756,7 @@ function jl_admin_page_products() {
                 <span style="margin-left:auto;color:#646970;">Showing <?php echo count($listing['items']); ?> of <?php echo (int) $listing['total']; ?> products</span>
             </form>
 
+            <div class="jl-adm-table-wrap">
             <table class="widefat striped">
                 <thead><tr><th>Image</th><th>SKU</th><th>Name</th><th>Category</th><th>Specs</th><th>Price (USD)</th><th>Stock</th><th>Actions</th></tr></thead>
                 <tbody>
@@ -754,6 +785,7 @@ function jl_admin_page_products() {
                     <?php endforeach; ?>
                 </tbody>
             </table>
+            </div>
             <?php jl_admin_render_pagination('aurum-products', $paged, $listing['total_pages'], ['cat' => $filter_cat, 'proba' => $filter_proba, 'stock' => $filter_stock, 's' => $search, 'sort' => $sort]); ?>
         </div>
     </div>
@@ -882,6 +914,7 @@ function jl_admin_page_categories() {
         </div>
 
         <div class="jl-adm-card">
+            <div class="jl-adm-table-wrap">
             <table class="widefat striped">
                 <thead><tr><th>Hero</th><th>Name</th><th>Slug</th><th>Products</th><th>Visibility</th><th>Sort</th><th>Actions</th></tr></thead>
                 <tbody>
@@ -915,6 +948,7 @@ function jl_admin_page_categories() {
                     <?php endforeach; ?>
                 </tbody>
             </table>
+            </div>
         </div>
     </div>
     <?php
@@ -1071,6 +1105,7 @@ function jl_admin_page_sections() {
                 </select>
                 <button type="submit" class="button">Filter</button>
             </form>
+            <div class="jl-adm-table-wrap">
             <table class="widefat striped">
                 <thead><tr><th>Img</th><th>Type</th><th>Slug</th><th>Category</th><th>Title</th><th>Sort</th><th>Status</th><th>Actions</th></tr></thead>
                 <tbody>
@@ -1102,6 +1137,7 @@ function jl_admin_page_sections() {
                     <?php endforeach; ?>
                 </tbody>
             </table>
+            </div>
         </div>
     </div>
     <?php
@@ -1259,6 +1295,7 @@ function jl_admin_page_media() {
                 </form>
             </div>
 
+            <div class="jl-adm-table-wrap">
             <table class="widefat striped">
                 <thead><tr><th>Preview</th><th>Title &amp; Metadata</th><th>Usage</th><th>Storage Path / URL</th><th>Replace Image</th><th>Delete</th></tr></thead>
                 <tbody>
@@ -1299,6 +1336,7 @@ function jl_admin_page_media() {
                     <?php endforeach; ?>
                 </tbody>
             </table>
+            </div>
             <?php jl_admin_render_pagination('aurum-media', $paged, $listing['total_pages'], ['usage_type' => $usage, 's' => $search]); ?>
         </div>
     </div>
@@ -1357,6 +1395,7 @@ function jl_admin_page_boutiques() {
         </div>
 
         <div class="jl-adm-card">
+            <div class="jl-adm-table-wrap">
             <table class="widefat striped">
                 <thead><tr><th>Name</th><th>Badge</th><th>Address</th><th>Phone / Email</th><th>Status</th><th>Actions</th></tr></thead>
                 <tbody>
@@ -1380,6 +1419,7 @@ function jl_admin_page_boutiques() {
                     <?php endforeach; ?>
                 </tbody>
             </table>
+            </div>
         </div>
     </div>
     <?php
@@ -1434,6 +1474,7 @@ function jl_admin_page_inquiries() {
                 <span style="margin-left:auto;color:#646970;">Total: <?php echo (int) $listing['total']; ?></span>
             </form>
 
+            <div class="jl-adm-table-wrap">
             <table class="widefat striped">
                 <thead><tr><th>#</th><th>Type</th><th>Customer</th><th>Details</th><th>Status &amp; Notes</th><th>Date</th><th>Delete</th></tr></thead>
                 <tbody>
@@ -1477,6 +1518,7 @@ function jl_admin_page_inquiries() {
                     <?php endforeach; ?>
                 </tbody>
             </table>
+            </div>
             <?php jl_admin_render_pagination('aurum-inquiries', $paged, $listing['total_pages'], ['form_type' => $ftype, 'status' => $status, 's' => $search]); ?>
         </div>
     </div>
@@ -1662,6 +1704,7 @@ function jl_admin_page_payments() {
 
             <div class="jl-adm-card">
                 <h2>Paid Revenue by Payment Method &amp; Webhook Security</h2>
+                <div class="jl-adm-table-wrap">
                 <table class="widefat striped">
                     <thead><tr><th>Payment Method</th><th>Paid Orders</th><th>Net Revenue (USD)</th></tr></thead>
                     <tbody>
@@ -1677,6 +1720,7 @@ function jl_admin_page_payments() {
                         <?php endforeach; ?>
                     </tbody>
                 </table>
+                </div>
                 <p style="margin-top:12px;font-size:12px;color:#475569;">
                     <strong>Verified Gateway Webhook:</strong> <code>POST <?php echo esc_html(rest_url('aurum/v1/webhooks/payment')); ?></code><br>
                     Requires <code>X-Aurum-Signature: sha256=&lt;hmac&gt;</code> header. Unsigned or frontend-submitted payment statuses are strictly rejected (HTTP 403).
@@ -1748,6 +1792,7 @@ function jl_admin_page_payments() {
                 </div>
 
                 <h3>Order &amp; Transaction History</h3>
+                <div class="jl-adm-table-wrap">
                 <table class="widefat striped">
                     <thead><tr><th>Time</th><th>Source</th><th>Note</th></tr></thead>
                     <tbody>
@@ -1763,6 +1808,7 @@ function jl_admin_page_payments() {
                         <?php endforeach; ?>
                     </tbody>
                 </table>
+                </div>
             </div>
         <?php endif; ?>
 
@@ -1824,6 +1870,7 @@ function jl_admin_page_payments() {
                 </div>
             </div>
 
+            <div class="jl-adm-table-wrap">
             <table class="widefat striped">
                 <thead><tr><th>Order</th><th>Transaction ID</th><th>Customer</th><th>Method</th><th>Gross / Net Revenue</th><th>Status</th><th>Date</th><th>Action</th></tr></thead>
                 <tbody>
@@ -1844,6 +1891,7 @@ function jl_admin_page_payments() {
                     <?php endforeach; ?>
                 </tbody>
             </table>
+            </div>
             <?php jl_admin_render_pagination('aurum-payments', $paged, $list['total_pages'], ['status' => $status, 'provider' => $provider, 's' => $search, 'date_from' => $date_from, 'date_to' => $date_to]); ?>
         </div>
     </div>
@@ -1960,6 +2008,7 @@ function jl_admin_page_orders() {
                 <button type="submit" class="button">Filter</button>
                 <span style="margin-left:auto;color:#646970;">Total orders: <?php echo (int) $list['total']; ?></span>
             </form>
+            <div class="jl-adm-table-wrap">
             <table class="widefat striped">
                 <thead><tr><th>Order</th><th>Customer</th><th>Method</th><th>Total (USD)</th><th>WC Status</th><th>Payment</th><th>Date</th><th>Action</th></tr></thead>
                 <tbody>
@@ -1980,6 +2029,7 @@ function jl_admin_page_orders() {
                     <?php endforeach; ?>
                 </tbody>
             </table>
+            </div>
             <?php jl_admin_render_pagination('aurum-orders', $paged, $list['total_pages'], ['status' => $status, 's' => $search, 'date_from' => $date_from, 'date_to' => $date_to]); ?>
         </div>
     </div>
@@ -2108,8 +2158,7 @@ function jl_admin_page_customers() {
     ], admin_url('admin.php')), 'jl_export_clients_csv');
 
     jl_admin_render_styles();
-    ?>
-    <div class="wrap jl-adm-wrap">
+    ?>    <div class="wrap jl-adm-wrap">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
             <h1 style="margin:0;">Users, Auth Tracking &amp; 10% Welcome Discounts</h1>
             <a href="<?php echo esc_url($export_url); ?>" class="button button-secondary">Export Filtered Users CSV</a>
@@ -2223,6 +2272,7 @@ function jl_admin_page_customers() {
                 <div class="jl-adm-grid2" style="margin-top:16px;">
                     <div>
                         <h3>Customer Order &amp; Payment History (<?php echo count($profile['orders']); ?>)</h3>
+                        <div class="jl-adm-table-wrap">
                         <table class="widefat striped">
                             <thead><tr><th>Order</th><th>Amount</th><th>Method</th><th>Status</th><th>Date</th></tr></thead>
                             <tbody>
@@ -2238,9 +2288,11 @@ function jl_admin_page_customers() {
                                 <?php endforeach; ?>
                             </tbody>
                         </table>
+                        </div>
                     </div>
                     <div>
                         <h3>Customer Activity &amp; Audit Trail</h3>
+                        <div class="jl-adm-table-wrap">
                         <table class="widefat striped">
                             <thead><tr><th>Action</th><th>Details</th><th>Time</th></tr></thead>
                             <tbody>
@@ -2254,6 +2306,7 @@ function jl_admin_page_customers() {
                                 <?php endforeach; ?>
                             </tbody>
                         </table>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -2313,6 +2366,7 @@ function jl_admin_page_customers() {
                 <button type="submit" class="button">Filter</button>
                 <span style="margin-left:auto;color:#646970;">Total users: <?php echo (int) $list['total']; ?></span>
             </form>
+            <div class="jl-adm-table-wrap">
             <table class="widefat striped">
                 <thead><tr><th>Client</th><th>Email &amp; Phone</th><th>Auth Method</th><th>10% Welcome Discount</th><th>Activity &amp; Status</th><th>Orders / Paid</th><th>Actions</th></tr></thead>
                 <tbody>
@@ -2387,6 +2441,7 @@ function jl_admin_page_customers() {
                     <?php endforeach; ?>
                 </tbody>
             </table>
+            </div>
             <?php jl_admin_render_pagination('aurum-customers', $paged, $list['total_pages'], ['s' => $search, 'role' => $role_f, 'account_status' => $acc_f, 'auth_provider' => $prov_f, 'discount_status' => $disc_f]); ?>
         </div>
     </div>
@@ -2440,6 +2495,7 @@ function jl_admin_page_buyback() {
 
         <div class="jl-adm-card">
             <h2>Active Rates</h2>
+            <div class="jl-adm-table-wrap">
             <table class="widefat striped">
                 <thead><tr><th>Hallmark</th><th>USD / g</th><th>Note</th><th>Updated At</th></tr></thead>
                 <tbody>
@@ -2453,8 +2509,10 @@ function jl_admin_page_buyback() {
                     <?php endforeach; ?>
                 </tbody>
             </table>
+            </div>
 
             <h2 style="margin-top:20px;">Rate Audit History</h2>
+            <div class="jl-adm-table-wrap">
             <table class="widefat striped">
                 <thead><tr><th>ID</th><th>Hallmark</th><th>USD / g</th><th>Status</th><th>Timestamp</th></tr></thead>
                 <tbody>
@@ -2469,12 +2527,11 @@ function jl_admin_page_buyback() {
                     <?php endforeach; ?>
                 </tbody>
             </table>
+            </div>
         </div>
     </div>
     <?php
 }
-
-
 
 /* ============================================================================
  * 11. OPERATIONAL AUDIT LOGS (Aurum\Core\Logging\Logger)
@@ -2505,6 +2562,7 @@ function jl_admin_page_logs() {
                 <button type="submit" class="button">Filter</button>
                 <span style="margin-left:auto;color:#646970;">Total entries: <?php echo (int) $list['total']; ?></span>
             </form>
+            <div class="jl-adm-table-wrap">
             <table class="widefat striped">
                 <thead><tr><th>ID</th><th>Level</th><th>Action</th><th>Entity</th><th>Message</th><th>Context</th><th>Timestamp</th></tr></thead>
                 <tbody>
@@ -2524,6 +2582,7 @@ function jl_admin_page_logs() {
                     <?php endforeach; ?>
                 </tbody>
             </table>
+            </div>
             <?php jl_admin_render_pagination('aurum-logs', $paged, $list['total_pages'], ['level' => $level, 's' => $search]); ?>
         </div>
     </div>
@@ -2649,6 +2708,7 @@ function jl_admin_page_security() {
 
         <div class="jl-adm-card">
             <h2>Active Blocked IPs (<?php echo count($blocks); ?>)</h2>
+            <div class="jl-adm-table-wrap">
             <table class="widefat striped">
                 <thead><tr><th>IP Address</th><th>Reason</th><th>Endpoint</th><th>Hits / Strikes</th><th>Blocked Until</th><th>Action</th></tr></thead>
                 <tbody>
@@ -2674,6 +2734,7 @@ function jl_admin_page_security() {
                     <?php endforeach; ?>
                 </tbody>
             </table>
+            </div>
         </div>
     </div>
     <?php
@@ -2683,7 +2744,9 @@ function jl_admin_page_security() {
  * 13. LIVE SQLITE / MYSQL DATABASE VIEWER (Read-Only Inspector, Admin Only)
  * ============================================================================ */
 function jl_admin_page_database_viewer() {
-    if (!current_user_can('manage_options')) return;
+    if (!current_user_can('manage_options')) {
+        wp_die('Unauthorized.', 403);
+    }
     global $wpdb;
 
     // Detect engine & discover all tables safely (works on both SQLite drop-in and MySQL/MariaDB)
@@ -2820,7 +2883,7 @@ function jl_admin_page_database_viewer() {
             </div>
         <?php endif; ?>
 
-        <div style="display:grid;grid-template-columns:280px minmax(0,1fr);gap:18px;align-items:start;">
+        <div class="jl-adm-db-layout">
             <!-- Left Sidebar: Table List -->
             <div class="jl-adm-card" style="padding:14px;max-height:760px;overflow-y:auto;">
                 <h3 style="margin:0 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:#7A1626;">AURUM Tables (<?php echo count($aurum_tables); ?>)</h3>
@@ -2868,7 +2931,7 @@ function jl_admin_page_database_viewer() {
                     <span style="margin-left:auto;color:#646970;font-size:12px;">Page <?php echo (int) $paged; ?> / <?php echo (int) $total_pages; ?> (<?php echo (int) $total_rows; ?> rows)</span>
                 </form>
 
-                <div style="overflow-x:auto;">
+                <div class="jl-adm-table-wrap">
                     <table class="widefat striped" style="font-size:12px;">
                         <thead>
                             <tr>
@@ -2887,9 +2950,11 @@ function jl_admin_page_database_viewer() {
                                         $cname = $col['name'];
                                         $val   = array_key_exists($cname, $row) ? $row[$cname] : null;
                                         $lower = strtolower($cname);
+                                        $is_secret_meta = isset($row['meta_key']) && preg_match('/(session_tokens|wp_user_level|google_sub|application_passwords)/i', (string) $row['meta_key']) && $lower === 'meta_value';
+                                        $is_secret_opt  = isset($row['option_name']) && preg_match('/(secret|token|api_key|stripe_settings|jl_welcome_claimed|password|nonce|salt)/i', (string) $row['option_name']) && $lower === 'option_value';
                                         if ($val === null) {
                                             $disp = 'NULL';
-                                        } elseif (in_array($lower, $sensitive_cols, true) || (isset($row['meta_key']) && in_array(strtolower((string) $row['meta_key']), ['session_tokens', 'wp_user_level'], true) && $lower === 'meta_value')) {
+                                        } elseif (in_array($lower, $sensitive_cols, true) || $is_secret_meta || $is_secret_opt) {
                                             $disp = '[PROTECTED]';
                                         } else {
                                             $str  = (string) $val;

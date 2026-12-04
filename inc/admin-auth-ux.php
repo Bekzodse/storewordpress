@@ -29,7 +29,7 @@ add_action('admin_head', 'jl_render_admin_auth_ux_styles');
 function jl_render_admin_auth_ux_styles() {
     global $pagenow;
     $page = isset($_GET['page']) ? sanitize_key((string) $_GET['page']) : '';
-    if (!in_array($pagenow, ['users.php', 'user-edit.php', 'profile.php', 'index.php'], true) && $page !== 'aurum-store-auth-discount') {
+    if (!in_array($pagenow, ['users.php', 'user-edit.php', 'profile.php', 'index.php'], true) && !in_array($page, ['aurum-store-auth-discount', 'jewelry-store-settings'], true)) {
         return;
     }
     ?>
@@ -66,15 +66,30 @@ function jl_render_admin_auth_ux_styles() {
         .jl-dash-widget-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding-top: 10px; border-top: 1px solid #e2e8f0; }
 
         /* Tabbed Settings Page */
-        .jl-settings-wrap { max-width: 980px; margin-top: 16px; }
+        .jl-settings-wrap { max-width: 980px; width: 100%; margin: 16px 0 0 0; padding-right: 16px; box-sizing: border-box; overflow-x: clip; }
+        .jl-settings-wrap *, .jl-settings-wrap *::before, .jl-settings-wrap *::after { box-sizing: border-box; }
         .jl-settings-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
-        .jl-settings-card { background: #fff; border: 1px solid #dcdcde; border-radius: 10px; padding: 22px 26px; margin-top: 16px; box-shadow: 0 2px 8px rgba(0,0,0,0.03); }
+        .jl-settings-card { background: #fff; border: 1px solid #dcdcde; border-radius: 10px; padding: 22px 26px; margin-top: 16px; box-shadow: 0 2px 8px rgba(0,0,0,0.03); max-width: 100%; overflow-x: auto; }
         .jl-settings-card h2 { margin-top: 0; font-size: 17px; padding-bottom: 10px; border-bottom: 1px solid #eef2f6; }
         .jl-copy-uri-row { display: flex; align-items: center; gap: 8px; max-width: 640px; }
-        .jl-copy-uri-row input { flex: 1; background: #f8fafc; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+        .jl-copy-uri-row input { flex: 1; min-width: 0; background: #f8fafc; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
         @media (max-width: 782px) {
-            .jl-dash-kpi-grid { grid-template-columns: 1fr; }
+            .jl-dash-kpi-grid { grid-template-columns: minmax(0, 1fr); }
             .jl-copy-uri-row { flex-direction: column; align-items: stretch; }
+            .jl-settings-wrap { margin-right: 10px; }
+            .jl-settings-card { padding: 16px; }
+            .jl-settings-wrap .nav-tab-wrapper { display: flex; flex-wrap: wrap; gap: 4px; padding-top: 6px; }
+            .jl-settings-wrap .nav-tab { margin: 0; float: none; min-height: 40px; display: inline-flex; align-items: center; }
+            .jl-settings-wrap .form-table th,
+            .jl-settings-wrap .form-table td { display: block; width: 100%; padding-left: 0; padding-right: 0; }
+            .jl-settings-wrap input[type="text"],
+            .jl-settings-wrap input[type="email"],
+            .jl-settings-wrap input[type="url"],
+            .jl-settings-wrap input[type="number"],
+            .jl-settings-wrap input[type="password"],
+            .jl-settings-wrap select,
+            .jl-settings-wrap textarea { width: 100%; max-width: 100%; }
+            .jl-settings-wrap .button { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
         }
     </style>
     <?php
@@ -529,7 +544,9 @@ function jl_handle_save_store_auth_discount_settings() {
         $cid = isset($_POST['jl_google_client_id']) ? sanitize_text_field(wp_unslash((string) $_POST['jl_google_client_id'])) : '';
         $sec = isset($_POST['jl_google_client_secret']) ? trim((string) wp_unslash((string) $_POST['jl_google_client_secret'])) : '';
         update_option('jl_google_client_id', $cid, false);
-        update_option('jl_google_client_secret', $sec, false);
+        if (!class_exists('\Aurum\Core\WooCommerce\StripeSecurityService') || !\Aurum\Core\WooCommerce\StripeSecurityService::is_masked_placeholder($sec)) {
+            update_option('jl_google_client_secret', $sec, false);
+        }
     } elseif ($tab === 'discount') {
         $enabled    = !empty($_POST['jl_welcome_discount_enabled']) ? '1' : '0';
         $auto_apply = !empty($_POST['jl_welcome_discount_auto_apply']) ? '1' : '0';
@@ -686,8 +703,14 @@ function jl_render_store_auth_discount_settings_page() {
                     <tr>
                         <th scope="row"><label for="jl_google_client_secret">Google Client Secret</label></th>
                         <td>
-                            <input type="password" id="jl_google_client_secret" name="jl_google_client_secret" value="<?php echo esc_attr(get_option('jl_google_client_secret', '')); ?>" class="regular-text" autocomplete="new-password" placeholder="GOCSPX-...">
-                            <p class="description">Keep this secret private (or define <code>AURUM_GOOGLE_CLIENT_SECRET</code> in server environment / <code>wp-config.php</code>).</p>
+                            <?php
+                            $raw_gsec = (string) get_option('jl_google_client_secret', '');
+                            $masked_gsec = class_exists('\Aurum\Core\WooCommerce\StripeSecurityService')
+                                ? \Aurum\Core\WooCommerce\StripeSecurityService::mask_secret($raw_gsec)
+                                : ($raw_gsec !== '' ? str_repeat('•', 16) : '');
+                            ?>
+                            <input type="password" id="jl_google_client_secret" name="jl_google_client_secret" value="<?php echo esc_attr($masked_gsec); ?>" class="regular-text" autocomplete="new-password" placeholder="GOCSPX-...">
+                            <p class="description">Masked on display — leave unchanged to preserve saved secret, or define <code>AURUM_GOOGLE_CLIENT_SECRET</code> in server environment / <code>wp-config.php</code>.</p>
                         </td>
                     </tr>
                     <tr>
@@ -929,22 +952,33 @@ function jl_render_store_auth_discount_settings_page() {
     </div>
     <script>
         (function() {
+            function jlCopyText(btn, text, fallbackInp) {
+                if (!btn || !text) return;
+                var origLabel = btn.dataset.origLabel || btn.textContent || 'Copy';
+                btn.dataset.origLabel = origLabel;
+                var done = function() {
+                    btn.textContent = 'Copied!';
+                    setTimeout(function() { btn.textContent = origLabel; }, 1800);
+                };
+                var fallback = function() {
+                    if (fallbackInp) {
+                        fallbackInp.select();
+                        try { document.execCommand('copy'); } catch (e) {}
+                    }
+                    done();
+                };
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    navigator.clipboard.writeText(text).then(done).catch(fallback);
+                } else {
+                    fallback();
+                }
+            }
+
             var copyBtn = document.getElementById('jlCopyRedirectUriBtn');
             if (copyBtn) {
                 copyBtn.addEventListener('click', function() {
                     var uri = copyBtn.getAttribute('data-uri') || '';
-                    if (!uri) return;
-                    var done = function() {
-                        copyBtn.textContent = 'Copied!';
-                        setTimeout(function() { copyBtn.textContent = 'Copy'; }, 1800);
-                    };
-                    if (navigator.clipboard && navigator.clipboard.writeText) {
-                        navigator.clipboard.writeText(uri).then(done).catch(done);
-                    } else {
-                        var inp = document.getElementById('jl_google_redirect_uri');
-                        if (inp) { inp.select(); try { document.execCommand('copy'); } catch (e) {} }
-                        done();
-                    }
+                    jlCopyText(copyBtn, uri, document.getElementById('jl_google_redirect_uri'));
                 });
             }
 
@@ -953,16 +987,7 @@ function jl_render_store_auth_discount_settings_page() {
                     var sel = btn.getAttribute('data-copy-target');
                     var inp = sel ? document.querySelector(sel) : null;
                     if (!inp) return;
-                    var done = function() {
-                        btn.textContent = 'Copied!';
-                        setTimeout(function() { btn.textContent = 'Copy'; }, 1800);
-                    };
-                    if (navigator.clipboard && navigator.clipboard.writeText) {
-                        navigator.clipboard.writeText(inp.value).then(done).catch(done);
-                    } else {
-                        inp.select(); try { document.execCommand('copy'); } catch (e) {}
-                        done();
-                    }
+                    jlCopyText(btn, inp.value || '', inp);
                 });
             });
 

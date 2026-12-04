@@ -100,6 +100,59 @@ final class RestController {
                 'permission_callback' => [$this, 'perm_admin'],
             ],
         ]);
+
+        // 1b. Automated 360° Product Rotation Pipeline Endpoints (Admin + Rate-Limited)
+        register_rest_route($ns, '/admin/products/generate-360-all', [
+            'methods'             => 'POST',
+            'callback'            => function (WP_REST_Request $r) {
+                $rl = \Aurum\Core\Security\RateLimiterFirewall::instance()->check_auth_rate_limit('rotation_360_bulk', 20, 60, false);
+                if (is_wp_error($rl)) {
+                    return ApiResponder::from_result($rl);
+                }
+                $body = $this->body($r);
+                $immediate = !empty($body['immediate']);
+                $res = \Aurum\Core\Media\Rotation360Service::instance()->queue_all_missing($immediate);
+                return ApiResponder::ok($res, 200);
+            },
+            'permission_callback' => [$this, 'perm_admin'],
+        ]);
+
+        register_rest_route($ns, '/admin/products/(?P<id>\d+)/generate-360', [
+            'methods'             => 'POST',
+            'callback'            => function (WP_REST_Request $r) {
+                $rl = \Aurum\Core\Security\RateLimiterFirewall::instance()->check_auth_rate_limit('rotation_360', 40, 60, false);
+                if (is_wp_error($rl)) {
+                    return ApiResponder::from_result($rl);
+                }
+                $pid       = (int) $r['id'];
+                $body      = $this->body($r);
+                $force     = !isset($body['force']) || !empty($body['force']);
+                $immediate = !empty($body['immediate']);
+                $res       = \Aurum\Core\Media\Rotation360Service::instance()->queue_product($pid, $force, $immediate);
+                return ApiResponder::ok($res, !empty($res['ok']) ? 200 : (int) ($res['status'] ?? 400));
+            },
+            'permission_callback' => [$this, 'perm_admin'],
+            'args'                => $id_arg,
+        ]);
+
+        register_rest_route($ns, '/admin/products/(?P<id>\d+)/rotation-360', [
+            'methods'             => 'PATCH',
+            'callback'            => function (WP_REST_Request $r) {
+                $pid     = (int) $r['id'];
+                $body    = $this->body($r);
+                $enabled = !empty($body['rotation360Enabled']);
+                $data    = \Aurum\Core\Media\Rotation360Service::instance()->toggle_enabled($pid, $enabled);
+                return ApiResponder::ok($data, 200);
+            },
+            'permission_callback' => [$this, 'perm_admin'],
+            'args'                => $id_arg,
+        ]);
+
+        register_rest_route($ns, '/admin/products/rotation-360/summary', [
+            'methods'             => 'GET',
+            'callback'            => fn() => ApiResponder::ok(\Aurum\Core\Media\Rotation360Service::instance()->get_status_summary(), 200),
+            'permission_callback' => [$this, 'perm_admin'],
+        ]);
         register_rest_route($ns, '/products/(?P<id>\d+)', [
             [
                 'methods'             => 'GET',
@@ -423,12 +476,44 @@ final class RestController {
             ],
         ]);
 
-        // 10. Authenticated User Self Profile (Zero Passwords/Tokens) + Full User & Order Management (RBAC)
+        // 10. Authenticated User Self Profile & Strict Ownership Orders (Zero Passwords/Tokens, Zero IDOR)
         register_rest_route($ns, '/me', [
             [
                 'methods'             => 'GET',
                 'callback'            => [$this, 'get_current_user_profile'],
                 'permission_callback' => [$this, 'perm_authenticated'],
+            ],
+            [
+                'methods'             => ['PUT', 'PATCH'],
+                'callback'            => [$this, 'update_current_user_profile'],
+                'permission_callback' => [$this, 'perm_authenticated'],
+            ],
+        ]);
+        register_rest_route($ns, '/me/password', [
+            [
+                'methods'             => 'POST',
+                'callback'            => [$this, 'change_current_user_password'],
+                'permission_callback' => [$this, 'perm_authenticated'],
+            ],
+        ]);
+        register_rest_route($ns, '/me/orders', [
+            [
+                'methods'             => 'GET',
+                'callback'            => fn(WP_REST_Request $r) => ApiResponder::paginated(\Aurum\Core\Users\UserOrderService::instance()->list_customer_orders(
+                    get_current_user_id(),
+                    (int) ($r->get_param('page') ?: 1),
+                    (int) ($r->get_param('per_page') ?: 20)
+                )),
+                'permission_callback' => [$this, 'perm_authenticated'],
+                'args'                => $pagination_args,
+            ],
+        ]);
+        register_rest_route($ns, '/me/orders/(?P<id>\d+)', [
+            [
+                'methods'             => 'GET',
+                'callback'            => fn(WP_REST_Request $r) => ApiResponder::from_result(\Aurum\Core\Users\UserOrderService::instance()->get_customer_order(get_current_user_id(), (int) $r['id'])),
+                'permission_callback' => [$this, 'perm_authenticated'],
+                'args'                => $id_arg,
             ],
         ]);
         register_rest_route($ns, '/users', [
@@ -671,6 +756,20 @@ final class RestController {
                 'permission_callback' => [$this, 'perm_public'],
             ],
         ]);
+        register_rest_route($ns, '/auth/logout', [
+            [
+                'methods'             => 'POST',
+                'callback'            => [$this, 'auth_logout'],
+                'permission_callback' => [$this, 'perm_public'],
+            ],
+        ]);
+        register_rest_route($ns, '/auth/forgot-password', [
+            [
+                'methods'             => 'POST',
+                'callback'            => [$this, 'auth_forgot_password'],
+                'permission_callback' => [$this, 'perm_public'],
+            ],
+        ]);
         register_rest_route($ns, '/auth/welcome-discount/apply', [
             [
                 'methods'             => 'POST',
@@ -682,6 +781,72 @@ final class RestController {
             [
                 'methods'             => 'POST',
                 'callback'            => [$this, 'newsletter_subscribe'],
+                'permission_callback' => [$this, 'perm_public'],
+            ],
+        ]);
+
+        // 14. Cart Management & Stripe Elements Checkout (Backend-Authoritative Totals & PaymentIntent Sync)
+        register_rest_route($ns, '/cart', [
+            [
+                'methods'             => 'GET',
+                'callback'            => fn() => ApiResponder::from_result(\Aurum\Core\WooCommerce\StripeCheckoutService::instance()->get_cart_snapshot()),
+                'permission_callback' => [$this, 'perm_public'],
+            ],
+        ]);
+        register_rest_route($ns, '/cart/add', [
+            [
+                'methods'             => 'POST',
+                'callback'            => fn(WP_REST_Request $r) => ApiResponder::from_result(\Aurum\Core\WooCommerce\StripeCheckoutService::instance()->add_to_cart($this->body($r))),
+                'permission_callback' => [$this, 'perm_public'],
+            ],
+        ]);
+        register_rest_route($ns, '/cart/update', [
+            [
+                'methods'             => 'POST',
+                'callback'            => fn(WP_REST_Request $r) => ApiResponder::from_result(\Aurum\Core\WooCommerce\StripeCheckoutService::instance()->update_cart_item($this->body($r))),
+                'permission_callback' => [$this, 'perm_public'],
+            ],
+        ]);
+        register_rest_route($ns, '/cart/coupon', [
+            [
+                'methods'             => 'POST',
+                'callback'            => fn(WP_REST_Request $r) => ApiResponder::from_result(\Aurum\Core\WooCommerce\StripeCheckoutService::instance()->manage_coupon($this->body($r))),
+                'permission_callback' => [$this, 'perm_public'],
+            ],
+        ]);
+        register_rest_route($ns, '/checkout/payment-intent', [
+            [
+                'methods'             => 'POST',
+                'callback'            => fn(WP_REST_Request $r) => ApiResponder::from_result(\Aurum\Core\WooCommerce\StripeCheckoutService::instance()->create_or_update_payment_intent($this->body($r))),
+                'permission_callback' => [$this, 'perm_public'],
+            ],
+        ]);
+        register_rest_route($ns, '/checkout/finalize', [
+            [
+                'methods'             => 'POST',
+                'callback'            => fn(WP_REST_Request $r) => ApiResponder::from_result(\Aurum\Core\WooCommerce\StripeCheckoutService::instance()->finalize_checkout($this->body($r))),
+                'permission_callback' => [$this, 'perm_public'],
+            ],
+        ]);
+        register_rest_route($ns, '/checkout/receipt', [
+            [
+                'methods'             => 'GET',
+                'callback'            => fn(WP_REST_Request $r) => ApiResponder::from_result(\Aurum\Core\WooCommerce\StripeCheckoutService::instance()->get_verified_receipt(
+                    absint($r->get_param('order_id')),
+                    sanitize_text_field((string) $r->get_param('key'))
+                )),
+                'permission_callback' => [$this, 'perm_public'],
+            ],
+        ]);
+        register_rest_route($ns, '/webhooks/stripe', [
+            [
+                'methods'             => 'POST',
+                'callback'            => function (WP_REST_Request $r) {
+                    $sig = (string) $r->get_header('stripe-signature');
+                    $raw = (string) $r->get_body();
+                    return ApiResponder::from_result(\Aurum\Core\WooCommerce\StripeCheckoutService::instance()->handle_stripe_webhook($raw, $sig));
+                },
+                // Cryptographic Stripe-Signature HMAC-SHA256 verification enforced inside callback
                 'permission_callback' => [$this, 'perm_public'],
             ],
         ]);
@@ -789,24 +954,55 @@ final class RestController {
         if (!$u || !$u->ID) {
             return ApiResponder::error('rest_not_logged_in', 'Authentication required.', 401);
         }
-        $wishlist = jl_wishlist_get_items((int) $u->ID, '');
-        $discount = \Aurum\Core\Promotions\WelcomeDiscountService::instance()->get_user_discount((int) $u->ID);
+        $uid        = (int) $u->ID;
+        $wishlist   = jl_wishlist_get_items($uid, '');
+        $discount   = \Aurum\Core\Promotions\WelcomeDiscountService::instance()->get_user_discount($uid);
+        $orders_cnt = function_exists('wc_get_customer_order_count') ? (int) wc_get_customer_order_count($uid) : 0;
         return ApiResponder::ok([
-            'id'               => (int) $u->ID,
+            'id'               => $uid,
             'username'         => $u->user_login,
             'display_name'     => $u->display_name,
-            'first_name'       => (string) get_user_meta((int) $u->ID, 'first_name', true),
-            'last_name'        => (string) get_user_meta((int) $u->ID, 'last_name', true),
+            'first_name'       => (string) get_user_meta($uid, 'first_name', true),
+            'last_name'        => (string) get_user_meta($uid, 'last_name', true),
             'email'            => $u->user_email,
-            'avatar_url'       => (string) get_user_meta((int) $u->ID, '_jl_google_avatar_url', true),
-            'auth_provider'    => (string) (get_user_meta((int) $u->ID, '_jl_auth_provider', true) ?: 'email'),
-            'google_linked'    => (string) get_user_meta((int) $u->ID, '_jl_google_sub', true) !== '',
+            'phone'            => (string) (get_user_meta($uid, 'billing_phone', true) ?: get_user_meta($uid, '_jl_phone', true)),
+            'phone_e164'       => (string) get_user_meta($uid, '_jl_phone_e164', true),
+            'city'             => (string) get_user_meta($uid, 'billing_city', true),
+            'address_1'        => (string) get_user_meta($uid, 'billing_address_1', true),
+            'avatar_url'       => (string) get_user_meta($uid, '_jl_google_avatar_url', true),
+            'auth_provider'    => (string) (get_user_meta($uid, '_jl_auth_provider', true) ?: 'email'),
+            'google_linked'    => (string) get_user_meta($uid, '_jl_google_sub', true) !== '',
             'welcome_discount' => $discount,
             'roles'            => array_values((array) $u->roles),
             'registered_at'    => $u->user_registered,
+            'orders_count'     => $orders_cnt,
             'wishlist_count'   => count($wishlist),
             'wishlist'         => $wishlist,
         ]);
+    }
+
+    public function update_current_user_profile(WP_REST_Request $req): WP_REST_Response {
+        if (PHP_SAPI !== 'cli' || !empty($_COOKIE[LOGGED_IN_COOKIE])) {
+            $csrf_err = $this->verify_auth_csrf_nonce($req);
+            if ($csrf_err instanceof WP_REST_Response) {
+                return $csrf_err;
+            }
+        }
+        return ApiResponder::from_result(\Aurum\Core\Auth\GoogleOAuthService::instance()->update_own_profile(get_current_user_id(), $this->body($req)));
+    }
+
+    public function change_current_user_password(WP_REST_Request $req): WP_REST_Response {
+        if (PHP_SAPI !== 'cli' || !empty($_COOKIE[LOGGED_IN_COOKIE])) {
+            $csrf_err = $this->verify_auth_csrf_nonce($req);
+            if ($csrf_err instanceof WP_REST_Response) {
+                return $csrf_err;
+            }
+        }
+        $rl = \Aurum\Core\Security\RateLimiterFirewall::instance()->check_auth_rate_limit('change_password', 8, 900);
+        if (is_wp_error($rl)) {
+            return ApiResponder::from_result($rl);
+        }
+        return ApiResponder::from_result(\Aurum\Core\Auth\GoogleOAuthService::instance()->change_own_password(get_current_user_id(), $this->body($req)));
     }
 
     /**
@@ -938,6 +1134,35 @@ final class RestController {
             ], $status);
         }
         return ApiResponder::ok($res, 201);
+    }
+
+    public function auth_logout(WP_REST_Request $req): WP_REST_Response {
+        if (is_user_logged_in() && (PHP_SAPI !== 'cli' || !empty($_COOKIE[LOGGED_IN_COOKIE]))) {
+            $csrf_err = $this->verify_auth_csrf_nonce($req);
+            if ($csrf_err instanceof WP_REST_Response) {
+                return $csrf_err;
+            }
+        }
+        return ApiResponder::ok(\Aurum\Core\Auth\GoogleOAuthService::instance()->logout_current_user());
+    }
+
+    public function auth_forgot_password(WP_REST_Request $req): WP_REST_Response {
+        $csrf_err = $this->verify_auth_csrf_nonce($req);
+        if ($csrf_err instanceof WP_REST_Response) {
+            return $csrf_err;
+        }
+        $rl = \Aurum\Core\Security\RateLimiterFirewall::instance()->check_auth_rate_limit('forgot_password', 5, 900);
+        if (is_wp_error($rl)) {
+            return new WP_REST_Response([
+                'success' => false,
+                'ok'      => false,
+                'code'    => $rl->get_error_code(),
+                'message' => $rl->get_error_message(),
+            ], 429);
+        }
+        $b  = $this->body($req);
+        $id = sanitize_text_field((string) ($b['identifier'] ?? $b['email'] ?? $b['phone'] ?? ''));
+        return ApiResponder::from_result(\Aurum\Core\Auth\GoogleOAuthService::instance()->request_password_reset($id));
     }
 
     public function auth_apply_welcome_discount(WP_REST_Request $req): WP_REST_Response {

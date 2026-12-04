@@ -28,6 +28,8 @@ function jl_enqueue_assets() {
         'restNonce'        => wp_create_nonce('wp_rest'),
         'isLoggedIn'       => is_user_logged_in(),
         'shopUrl'          => esc_url_raw(function_exists('wc_get_page_permalink') ? wc_get_page_permalink('shop') : home_url('/shop/')),
+        'cartUrl'          => esc_url_raw(function_exists('wc_get_cart_url') ? wc_get_cart_url() : home_url('/cart/')),
+        'checkoutUrl'      => esc_url_raw(function_exists('wc_get_checkout_url') ? wc_get_checkout_url() : home_url('/checkout/')),
         'myAccountUrl'     => esc_url_raw(function_exists('wc_get_page_permalink') ? wc_get_page_permalink('myaccount') : home_url('/my-account/')),
         'googleConfigured' => class_exists('\Aurum\Core\Auth\GoogleOAuthService') && \Aurum\Core\Auth\GoogleOAuthService::instance()->is_configured(),
         'initialWishlist'  => $wish_items,
@@ -112,6 +114,8 @@ require_once get_stylesheet_directory() . '/inc/client-registration.php';
 require_once get_stylesheet_directory() . '/inc/admin-auth-ux.php';
 require_once get_stylesheet_directory() . '/inc/product-description-ui.php';
 require_once get_stylesheet_directory() . '/inc/single-product-ui.php';
+require_once get_stylesheet_directory() . '/inc/rotation-360-ui.php';
+require_once get_stylesheet_directory() . '/inc/admin-360-studio.php';
 require_once get_stylesheet_directory() . '/inc/stripe-checkout-ui.php';
 
 // Har bir kategoriya sahifasida barcha 10 ta mahsulot birdaniga ko'rinishi uchun
@@ -358,13 +362,20 @@ function jl_specs_and_delivery_block() {
     $address    = jl_get_lang() === 'uz'
         ? get_option('jl_store_address', jl_t('store_address_default'))
         : jl_t('store_address_default');
+    $spec_count = count($attributes) + ($product->has_weight() ? 1 : 0) + ($product->get_sku() ? 1 : 0) + 1;
     ?>
     <div class="jewelry-specs-box">
-        <div class="jewelry-specs-header" id="jlSpecsToggle">
-            <span><?php echo esc_html(jl_t('specs_title')); ?></span>
-            <span class="jl-chevron">^</span>
-        </div>
-        <div class="jewelry-specs-list" id="jlSpecsList">
+        <button type="button" class="jewelry-specs-header" id="jlSpecsToggle" aria-expanded="false" aria-controls="jlSpecsList">
+            <span class="jl-specs-title-wrap">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 12h6"/><path d="M9 16h4"/></svg>
+                <span><?php echo esc_html(jl_t('specs_title')); ?></span>
+                <small class="jl-specs-count"><?php echo esc_html(sprintf('%d details', $spec_count)); ?></small>
+            </span>
+            <span class="jl-chevron" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+            </span>
+        </button>
+        <div class="jewelry-specs-list" id="jlSpecsList" style="display:none;">
             <?php if ($product->has_weight()) : ?>
                 <div class="spec-row">
                     <span class="spec-label"><?php echo esc_html(jl_t('spec_weight')); ?></span>
@@ -444,14 +455,19 @@ function jl_render_single_actions_bar() {
     $pid       = $product->get_id();
     $uzs_price = (float) wc_get_price_to_display($product);
     $thumb_url = $product->get_image_id() ? wp_get_attachment_image_url($product->get_image_id(), 'woocommerce_thumbnail') : wc_placeholder_img_src();
+    $sku       = (string) $product->get_sku();
     ?>
     <div class="jl-single-actions">
         <button type="button" class="jl-action-pill jl-single-wishlist-btn" data-product-id="<?php echo esc_attr($pid); ?>" data-title="<?php echo esc_attr($product->get_name()); ?>" data-price="<?php echo esc_attr((string) $uzs_price); ?>" data-url="<?php echo esc_attr($product->get_permalink()); ?>" data-img="<?php echo esc_attr($thumb_url); ?>">
             <span class="jl-heart-glyph">♡</span>
-            <span class="jl-wish-label">Add to Wishlist</span>
+            <span class="jl-wish-label">Wishlist</span>
+        </button>
+        <button type="button" class="jl-action-pill jl-ask-jeweler-btn" data-product-name="<?php echo esc_attr($product->get_name()); ?>" data-product-sku="<?php echo esc_attr($sku); ?>">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            <span>Ask Jeweler</span>
         </button>
         <button type="button" class="jl-action-pill jl-share-btn" data-share-url="<?php echo esc_attr($product->get_permalink()); ?>" data-share-title="<?php echo esc_attr($product->get_name()); ?>">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
             <span>Share</span>
         </button>
     </div>

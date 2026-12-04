@@ -18,7 +18,13 @@ function jl_register_rest_routes() {
     $ns = 'aurum/v1';
 
     $admin_perm = function () {
-        return current_user_can('manage_options');
+        if (!is_user_logged_in()) {
+            return new WP_Error('rest_not_logged_in', 'Authentication required.', ['status' => 401]);
+        }
+        if (!current_user_can('manage_options')) {
+            return new WP_Error('rest_forbidden', 'Administrator privileges required.', ['status' => 403]);
+        }
+        return true;
     };
 
     // 1. Products (Public GET + Admin CRUD)
@@ -271,8 +277,8 @@ function jl_register_rest_routes() {
         ],
         [
             'methods'             => WP_REST_Server::DELETABLE,
-            'callback'            => function (WP_REST_Request $req) {
-                return jl_rest_respond(jl_delete_payment_record((int) $req['id']));
+            'callback'            => function () {
+                return jl_rest_respond(new WP_Error('financial_deletion_forbidden', 'Financial payment records cannot be permanently deleted.', ['status' => 403]));
             },
             'permission_callback' => $admin_perm,
         ],

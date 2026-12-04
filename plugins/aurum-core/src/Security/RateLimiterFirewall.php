@@ -112,11 +112,14 @@ final class RateLimiterFirewall {
      */
     public function get_client_ip(): string {
         $candidates = [];
-        // Allow test override header ONLY when explicitly defined in CLI/testing or behind trusted proxy
-        if (!empty($_SERVER['HTTP_X_AURUM_TEST_IP']) && (PHP_SAPI === 'cli' || in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true))) {
+        $req_host   = strtolower((string) wp_parse_url('http://' . ($_SERVER['HTTP_HOST'] ?? ''), PHP_URL_HOST));
+        $is_local   = PHP_SAPI === 'cli'
+            || (in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true) && in_array($req_host, ['localhost', '127.0.0.1'], true));
+        // Allow test override header strictly in CLI / localhost loopback testing
+        if (!empty($_SERVER['HTTP_X_AURUM_TEST_IP']) && $is_local) {
             $candidates[] = trim((string) $_SERVER['HTTP_X_AURUM_TEST_IP']);
         }
-        if (!empty($_SERVER['HTTP_CF_CONNECTING_IP'])) {
+        if (defined('AURUM_TRUST_CLOUDFLARE') && AURUM_TRUST_CLOUDFLARE && !empty($_SERVER['HTTP_CF_CONNECTING_IP'])) {
             $candidates[] = trim((string) $_SERVER['HTTP_CF_CONNECTING_IP']);
         }
         if (!empty($_SERVER['REMOTE_ADDR'])) {
@@ -369,7 +372,12 @@ final class RateLimiterFirewall {
 
         $method   = strtoupper((string) $request->get_method());
         $is_write = !in_array($method, ['GET', 'HEAD', 'OPTIONS'], true);
-        $limit    = $is_write ? (int) $cfg['api_write_per_min'] : (int) $cfg['api_read_per_min'];
+        $is_interactive_cart = strpos($route, '/aurum/v1/cart') === 0
+            || strpos($route, '/wc/store/v1/batch') === 0
+            || strpos($route, '/wc/store/v1/cart') === 0;
+        $limit    = $is_interactive_cart
+            ? max(90, (int) $cfg['api_read_per_min'])
+            : ($is_write ? (int) $cfg['api_write_per_min'] : (int) $cfg['api_read_per_min']);
         $bucket   = ($is_write ? 'rest_w:' : 'rest_r:') . preg_replace('/\/\d+/', '/{id}', $route);
 
         $rate = $this->consume_rate_bucket($ip, $bucket, $limit, 60);
@@ -565,7 +573,7 @@ final class RateLimiterFirewall {
     /**
      * Sliding-window rate limit for Registration & Google OAuth start attempts (anti-bot / anti-flood).
      */
-    public function check_auth_rate_limit(string $action = 'register', int $limit = 8, int $window_seconds = 600): ?WP_Error {
+    public function check_auth_rate_limit(string $action = 'register', int $limit = 8, int $window_seconds = 600, bool $auto_ban_on_abuse = true): ?WP_Error {
         $cfg = $this->get_settings();
         if (empty($cfg['enabled'])) {
             return null;
@@ -584,7 +592,9 @@ final class RateLimiterFirewall {
         }
         $bucket = $this->consume_rate_bucket($ip, 'auth_' . $action, $limit, $window_seconds);
         if (!$bucket['allowed']) {
-            $this->record_strike_and_maybe_ban($ip, 'auth_' . $action . '_flood', '/auth/' . $action);
+            if ($auto_ban_on_abuse) {
+                $this->record_strike_and_maybe_ban($ip, 'auth_' . $action . '_flood', '/auth/' . $action);
+            }
             Logger::security('auth_rate_limit_exceeded', sprintf('Blocked %s rate-limit flood from IP %s (%d/%d).', $action, $ip, $bucket['count'], $bucket['limit']), [
                 'ip'     => $ip,
                 'action' => $action,

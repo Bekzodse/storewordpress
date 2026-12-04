@@ -1,0 +1,438 @@
+/* ==========================================================================
+   AURUM — Dark-Mode SaaS "Product 360° Rotation" Hero & <Product360Viewer />
+   ========================================================================== */
+
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+
+.aurum-saas-hero {
+    background: #070812;
+    color: #ffffff;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    position: relative;
+    overflow: hidden;
+    padding: 5rem 1.5rem;
+}
+
+.aurum-saas-hero__inner {
+    max-width: 80rem; /* max-w-7xl */
+    margin: 0 auto;
+    display: grid;
+    grid-template-columns: 1fr;
+    align-items: center;
+    gap: 3rem;
+}
+
+@media (min-width: 1024px) {
+    .aurum-saas-hero__inner {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 4rem;
+    }
+}
+
+/* Staggered entrance animations */
+@keyframes aurumFadeUp {
+    from { opacity: 0; transform: translateY(18px); }
+    to   { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes aurumScaleIn {
+    from { opacity: 0; transform: scale(0.96); }
+    to   { opacity: 1; transform: scale(1); }
+}
+
+.aurum-saas-hero__title {
+    font-size: clamp(2.125rem, 6vw, 3.75rem);
+    line-height: 1.08;
+    font-weight: 800;
+    letter-spacing: -0.03em;
+    color: #ffffff;
+    margin: 0;
+    animation: aurumFadeUp 0.55s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.aurum-saas-hero__desc {
+    margin: 1.5rem 0 0;
+    max-width: 32rem;
+    font-size: 1.0625rem;
+    line-height: 1.65;
+    color: #9ca3af;
+    animation: aurumFadeUp 0.55s cubic-bezier(0.16, 1, 0.3, 1) 0.08s both;
+}
+
+.aurum-saas-hero__ctas {
+    margin-top: 2rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 1.5rem;
+    animation: aurumFadeUp 0.55s cubic-bezier(0.16, 1, 0.3, 1) 0.16s both;
+}
+
+.aurum-saas-btn-primary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.625rem;
+    min-height: 46px;
+    background: #ffffff;
+    color: #09090b !important;
+    font-weight: 600;
+    font-size: 0.95rem;
+    padding: 0.875rem 1.5rem;
+    border-radius: 0.75rem;
+    text-decoration: none !important;
+    transition: background-color 0.2s ease, transform 0.2s ease;
+    border: none;
+    cursor: pointer;
+}
+
+.aurum-saas-btn-primary:hover {
+    background: #e4e4e7;
+    color: #09090b !important;
+}
+
+.aurum-saas-btn-primary svg {
+    width: 18px;
+    height: 18px;
+    transition: transform 0.2s ease;
+}
+
+.aurum-saas-btn-primary:hover svg {
+    transform: translateX(4px);
+}
+
+.aurum-saas-btn-secondary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    min-height: 44px;
+    padding: 0.5rem 0.75rem;
+    color: #a1a1aa !important;
+    font-size: 0.875rem;
+    font-weight: 500;
+    text-decoration: none !important;
+    transition: color 0.2s ease;
+}
+
+.aurum-saas-btn-secondary:hover {
+    color: #ffffff !important;
+}
+
+.aurum-saas-btn-secondary svg {
+    width: 16px;
+    height: 16px;
+}
+
+/* Social Proof Strip */
+.aurum-saas-proof {
+    margin-top: 2.5rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.875rem;
+    animation: aurumFadeUp 0.55s cubic-bezier(0.16, 1, 0.3, 1) 0.24s both;
+}
+
+.aurum-saas-avatars {
+    display: flex;
+    align-items: center;
+}
+
+.aurum-saas-avatar {
+    width: 2rem;
+    height: 2rem;
+    border-radius: 9999px;
+    object-fit: cover;
+    border: 2px solid #070812;
+    margin-left: -0.625rem;
+    background: #1f2937;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.7rem;
+    font-weight: 700;
+    color: #fff;
+}
+
+.aurum-saas-avatar:first-child {
+    margin-left: 0;
+}
+
+.aurum-saas-proof__text {
+    font-size: 0.875rem;
+    color: #9ca3af;
+}
+
+.aurum-saas-proof__text strong {
+    color: #ffffff;
+    font-weight: 700;
+}
+
+.aurum-saas-stars {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    color: #facc15;
+}
+
+.aurum-saas-stars svg {
+    width: 16px;
+    height: 16px;
+    fill: #facc15;
+}
+
+/* Right Column Studio Media Card */
+.aurum-saas-media-card {
+    border-radius: 1rem;
+    overflow: hidden;
+    background: radial-gradient(circle at 50% 42%, #f4f5f7 0%, #eaecef 68%, #dfe2e7 100%);
+    aspect-ratio: 16 / 10;
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    box-shadow: 0 25px 60px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+    animation: aurumScaleIn 0.65s cubic-bezier(0.16, 1, 0.3, 1) 0.14s both;
+}
+
+/* ==========================================================================
+   Reusable <Product360Viewer /> Component (Storefront Detail, Cards & Hero)
+   ========================================================================== */
+.aurum-p360 {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    user-select: none;
+    cursor: grab;
+    overflow: hidden;
+    background: radial-gradient(circle at 50% 45%, #f8f9fa 0%, #eaecef 75%, #e2e5ea 100%);
+}
+
+.aurum-p360:active {
+    cursor: grabbing;
+}
+
+.aurum-p360--detail {
+    border-radius: 16px;
+    aspect-ratio: 4 / 3;
+    margin-bottom: 16px;
+    border: 1px solid rgba(15, 23, 42, 0.08);
+}
+
+.aurum-p360__stage {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    perspective: 1400px;
+    transform-style: preserve-3d;
+    position: relative;
+}
+
+.aurum-p360__media,
+.aurum-p360__video {
+    max-width: 78%;
+    max-height: 78%;
+    object-fit: contain;
+    pointer-events: none;
+    transform-origin: center center;
+    transform-style: preserve-3d;
+    mix-blend-mode: multiply;
+    will-change: transform;
+    transition: filter 0.25s ease;
+}
+
+.aurum-p360__video {
+    max-width: 100%;
+    max-height: 100%;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    mix-blend-mode: normal;
+    filter: none;
+}
+
+.aurum-p360__badge {
+    position: absolute;
+    top: 12px;
+    left: 12px;
+    z-index: 4;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border-radius: 9999px;
+    background: rgba(7, 8, 18, 0.82);
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    backdrop-filter: blur(8px);
+}
+
+.aurum-p360__controls {
+    position: absolute;
+    bottom: 12px;
+    right: 12px;
+    z-index: 4;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.aurum-p360__btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-height: 42px;
+    height: 42px;
+    padding: 0 12px;
+    border-radius: 9999px;
+    border: 1px solid rgba(15, 23, 42, 0.12);
+    background: rgba(255, 255, 255, 0.9);
+    color: #09090b;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    backdrop-filter: blur(8px);
+    transition: background-color 0.15s ease, transform 0.15s ease;
+}
+
+@media (max-width: 767px) {
+    .aurum-p360__btn {
+        min-height: 44px;
+        height: 44px;
+        padding: 0 14px;
+    }
+}
+
+@media (max-width: 639px) {
+    .aurum-saas-hero__ctas {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 0.75rem;
+    }
+    .aurum-saas-btn-primary,
+    .aurum-saas-btn-secondary {
+        width: 100%;
+    }
+    .aurum-saas-media-card {
+        aspect-ratio: 4 / 3;
+    }
+    .aurum-p360__controls {
+        right: 8px;
+        bottom: 8px;
+    }
+    .aurum-p360__hint {
+        bottom: 60px;
+        left: 10px;
+    }
+}
+
+.aurum-p360__btn:hover {
+    background: #ffffff;
+    transform: translateY(-1px);
+}
+
+.aurum-p360__hint {
+    position: absolute;
+    bottom: 12px;
+    left: 12px;
+    z-index: 4;
+    font-size: 11px;
+    font-weight: 500;
+    color: #52525b;
+    background: rgba(255, 255, 255, 0.78);
+    padding: 4px 10px;
+    border-radius: 9999px;
+    backdrop-filter: blur(6px);
+}
+
+/* Listing Card Hover 360° Badge */
+.aurum-card-360-badge {
+    position: absolute;
+    bottom: 10px;
+    right: 10px;
+    z-index: 12;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border-radius: 9999px;
+    background: rgba(7, 8, 18, 0.78);
+    color: #ffffff;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    pointer-events: none;
+}
+
+.aurum-card-360-hovering .jl-card-img-wrap img:not(.jewelry-hover-img),
+.aurum-card-360-hovering > img {
+    animation: aurumCardSpinPreview 4.2s linear infinite;
+    transform-origin: center center !important;
+    transform-style: preserve-3d;
+}
+
+@keyframes aurumCardSpinPreview {
+    0%   { transform: perspective(1200px) rotateY(0deg); }
+    50%  { transform: perspective(1200px) rotateY(180deg); }
+    100% { transform: perspective(1200px) rotateY(360deg); }
+}
+
+/* How It Works section */
+.aurum-saas-how {
+    background: #0b0d1a;
+    color: #ffffff;
+    padding: 4rem 1.5rem;
+    border-top: 1px solid rgba(255, 255, 255, 0.07);
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+.aurum-saas-how__inner {
+    max-width: 80rem;
+    margin: 0 auto;
+}
+
+.aurum-saas-how__grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 1.5rem;
+    margin-top: 2rem;
+}
+
+.aurum-saas-how__card {
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 1rem;
+    padding: 1.5rem;
+}
+
+.aurum-saas-how__step {
+    font-size: 0.75rem;
+    font-weight: 700;
+    color: #facc15;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+}
+
+.aurum-saas-how__card h3 {
+    margin: 0.5rem 0 0.5rem;
+    font-size: 1.125rem;
+    font-weight: 700;
+    color: #ffffff;
+}
+
+.aurum-saas-how__card p {
+    margin: 0;
+    font-size: 0.9rem;
+    line-height: 1.6;
+    color: #9ca3af;
+}

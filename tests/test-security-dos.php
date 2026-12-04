@@ -161,14 +161,29 @@ if (!empty($brute_block['id'])) {
 unset($_SERVER['HTTP_X_AURUM_TEST_IP']);
 
 // 8. Verify Admin Security & Firewall Dashboard Screen Loads Cleanly
+foreach (['limit_login_retries', 'limit_login_lockouts', 'limit_login_retries_valid'] as $llar_opt) {
+    $llar_val = get_option($llar_opt, []);
+    if (is_array($llar_val)) {
+        unset($llar_val['::1'], $llar_val['127.0.0.1'], $llar_val['']);
+        update_option($llar_opt, $llar_val);
+    }
+}
+$sec_adm_login = 'aurum_sec_dash_adm_' . time();
+$sec_adm_pass  = 'AurumSecDash#' . time() . '!';
+$sec_adm_uid   = wp_insert_user([
+    'user_login' => $sec_adm_login,
+    'user_email' => $sec_adm_login . '@example.com',
+    'user_pass'  => $sec_adm_pass,
+    'role'       => 'administrator',
+]);
 $adm_jar = '/tmp/aurum_sec_adm_' . time() . '.cookies';
 $ch = curl_init('http://localhost:8080/wp-login.php');
 curl_setopt_array($ch, [
     CURLOPT_RETURNTRANSFER => true,
     CURLOPT_POST           => true,
     CURLOPT_POSTFIELDS     => http_build_query([
-        'log'         => 'Admin9655',
-        'pwd'         => 'Admin5596',
+        'log'         => $sec_adm_login,
+        'pwd'         => $sec_adm_pass,
         'wp-submit'   => 'Log In',
         'redirect_to' => 'http://localhost:8080/wp-admin/admin.php?page=aurum-security',
         'testcookie'  => '1',
@@ -182,6 +197,10 @@ $sec_html = (string) curl_exec($ch);
 $sec_code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
 curl_close($ch);
 @unlink($adm_jar);
+if (!is_wp_error($sec_adm_uid) && (int) $sec_adm_uid > 0) {
+    require_once ABSPATH . 'wp-admin/includes/user.php';
+    wp_delete_user((int) $sec_adm_uid);
+}
 
 t_sec(
     $sec_code === 200

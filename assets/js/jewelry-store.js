@@ -42,9 +42,37 @@ jQuery(document).ready(function($) {
         });
     }
 
+    function normalizePhoneClient(raw) {
+        const trimmed = String(raw || '').trim().replace(/\s+/g, ' ');
+        if (!trimmed) return { valid: true, empty: true, display: '', e164: '', error: '' };
+        if (!/^\+?[\d\s\-().]+$/.test(trimmed)) {
+            return { valid: false, empty: false, display: '', e164: '', error: 'Please enter a valid phone number using digits only (e.g. +998 90 123 45 67).' };
+        }
+        const hasPlus = trimmed.charAt(0) === '+';
+        let digits = trimmed.replace(/\D+/g, '');
+        if (!hasPlus && digits.indexOf('00') === 0 && digits.length >= 9) {
+            digits = digits.slice(2);
+        } else if (!hasPlus && digits.length === 9 && /^[1-9]\d{8}$/.test(digits)) {
+            digits = '998' + digits;
+        } else if (!hasPlus && digits.length === 10 && /^0[1-9]\d{8}$/.test(digits)) {
+            digits = '998' + digits.slice(1);
+        }
+        if (!/^[1-9]\d{6,14}$/.test(digits) || (digits.indexOf('998') === 0 && !/^998[1-9]\d{8}$/.test(digits)) || /^(\d)\1{6,}$/.test(digits) || /^998(\d)\1{8}$/.test(digits)) {
+            return { valid: false, empty: false, display: '', e164: '', error: 'Please enter a valid phone number (e.g. +998 90 123 45 67).' };
+        }
+        const m = digits.match(/^998(\d{2})(\d{3})(\d{2})(\d{2})$/);
+        return {
+            valid: true,
+            empty: false,
+            e164: '+' + digits,
+            display: m ? ('+998 ' + m[1] + ' ' + m[2] + ' ' + m[3] + ' ' + m[4]) : ('+' + digits),
+            error: '',
+        };
+    }
+
     function apiRequest(path, method, body) {
         const headers = { 'Accept': 'application/json' };
-        if (REST_NONCE) headers['X-WP-Nonce'] = REST_NONCE;
+        if (storeCfg.restNonce || REST_NONCE) headers['X-WP-Nonce'] = storeCfg.restNonce || REST_NONCE;
         const opts = { method: method || 'GET', credentials: 'same-origin', headers: headers };
         if (body !== undefined) {
             headers['Content-Type'] = 'application/json';
@@ -53,8 +81,14 @@ jQuery(document).ready(function($) {
         return fetch(REST_BASE + path, opts).then(function(res) {
             return res.json().catch(function() { return {}; }).then(function(json) {
                 if (!res.ok) {
+                    const code = (json && (json.code || (json.error && json.error.code))) || '';
+                    if ((res.status === 401 || code === 'rest_cookie_invalid_nonce') && storeCfg.isLoggedIn && path.indexOf('/auth/') !== 0) {
+                        storeCfg.isLoggedIn = false;
+                        showToast('Your session expired. Please sign in again.');
+                    }
                     const err = new Error(json.message || ('Request failed (' + res.status + ')'));
                     err.status = res.status;
+                    err.code = code;
                     err.payload = json;
                     throw err;
                 }
@@ -167,7 +201,7 @@ jQuery(document).ready(function($) {
             const active = wishlist.includes(id);
             $b.toggleClass('is-active', active).attr('aria-pressed', active ? 'true' : 'false');
             $b.find('.jl-heart-glyph').html(HEART_SVG);
-            $b.find('.jl-wish-label').text(active ? 'Saved in Wishlist' : 'Add to Wishlist');
+            $b.find('.jl-wish-label').text(active ? 'Saved' : 'Wishlist');
         });
 
         const badge = $('#jlWishlistCount');
@@ -230,6 +264,8 @@ jQuery(document).ready(function($) {
     });
 
     function openWishlistDrawer() {
+        closeCartDrawer();
+        closeMobileNavDrawer();
         renderWishlistDrawer();
         $('#jlWishlistBackdrop, #jlWishlistDrawer').addClass('is-open');
         $('body').addClass('jl-drawer-open');
@@ -267,7 +303,10 @@ jQuery(document).ready(function($) {
 
     $(document).on('click', '#jlWishlistClear', function(e) {
         e.preventDefault();
-        if (!wishlist.length) return;
+        if (!wishlist.length) {
+            showToast('Wishlist is already empty');
+            return;
+        }
         wishlist = [];
         wishlistItems = {};
         updateWishlistUI();
@@ -279,10 +318,24 @@ jQuery(document).ready(function($) {
 
     // 1.5 Database-Persisted Customer Forms (Validation + Loading + Error/Success + Live Buyback Rate Preview)
     let cachedBuybackRates = null;
+    function prefetchBuybackRates() {
+        if (cachedBuybackRates || !$('.jl-db-inquiry-form[data-form-type="buyback"]').length) return;
+        apiRequest('/buyback-rates', 'GET').then(function(res) {
+            cachedBuybackRates = (res && res.data) || res;
+            $('.jl-db-inquiry-form[data-form-type="buyback"]').each(function() {
+                const $f = $(this);
+                if (parseFloat($f.find('input[name="weight_grams"]').val()) > 0) {
+                    updateBuybackLiveEstimate($f);
+                }
+            });
+        }).catch(function() {});
+    }
+
     function updateBuybackLiveEstimate($form) {
         const $box = $form.find('#jlBuybackLiveEstimate');
         if (!$box.length) return;
-        const proba = $form.find('select[name="proba"]').val();
+        const $probaSel = $form.find('select[name="proba"]');
+        const proba = $probaSel.val();
         const grams = parseFloat($form.find('input[name="weight_grams"]').val()) || 0;
         if (!proba || grams <= 0) {
             $box.hide();
@@ -299,6 +352,10 @@ jQuery(document).ready(function($) {
         if (cachedBuybackRates) {
             render(cachedBuybackRates);
         } else {
+            const optRate = parseFloat($probaSel.find('option:selected').attr('data-rate') || '0');
+            if (optRate > 0) {
+                $box.html('Live DB Estimate: <strong>$' + formatUsdAmount(grams * optRate) + ' USD</strong>').show();
+            }
             apiRequest('/buyback-rates', 'GET').then(function(res) {
                 cachedBuybackRates = (res && res.data) || res;
                 render(cachedBuybackRates);
@@ -308,6 +365,20 @@ jQuery(document).ready(function($) {
 
     $(document).on('input change', '.jl-db-inquiry-form[data-form-type="buyback"] select[name="proba"], .jl-db-inquiry-form[data-form-type="buyback"] input[name="weight_grams"]', function() {
         updateBuybackLiveEstimate($(this).closest('form'));
+    });
+
+    $(document).on('blur', '.jl-db-inquiry-form input[name="phone"]', function() {
+        const $inp = $(this);
+        const $fb = $inp.closest('form').find('.jl-form-feedback').first();
+        const res = normalizePhoneClient($inp.val());
+        if (!res.valid) {
+            $inp.addClass('jl-input-invalid');
+            $fb.removeClass('is-success').addClass('is-error').text(res.error);
+        } else {
+            $inp.removeClass('jl-input-invalid');
+            if (!res.empty) $inp.val(res.display);
+            if ($fb.hasClass('is-error')) $fb.removeClass('is-error').text('');
+        }
     });
 
     $(document).on('submit', '.jl-db-inquiry-form', function(e) {
@@ -333,6 +404,16 @@ jQuery(document).ready(function($) {
             $form.find('[name="phone"]').addClass('jl-input-invalid').focus();
             $fb.removeClass('is-success').addClass('is-error').text('Please provide a phone number or email.');
             return;
+        }
+        if (payload.phone) {
+            const pNorm = normalizePhoneClient(payload.phone);
+            if (!pNorm.valid) {
+                $form.find('[name="phone"]').addClass('jl-input-invalid').focus();
+                $fb.removeClass('is-success').addClass('is-error').text(pNorm.error);
+                return;
+            }
+            payload.phone = pNorm.display;
+            $form.find('[name="phone"]').val(pNorm.display);
         }
         if (payload.form_type === 'buyback' && (!payload.weight_grams || parseFloat(payload.weight_grams) <= 0)) {
             $form.find('[name="weight_grams"]').addClass('jl-input-invalid').focus();
@@ -425,9 +506,12 @@ jQuery(document).ready(function($) {
 
     // 3. "Xususiyatlari" akkordeon ochilib-yopilishi (delegated)
     $(document).on('click', '#jlSpecsToggle', function() {
-        $('#jlSpecsList').slideToggle(140);
-        const chevron = $(this).find('.jl-chevron');
-        chevron.text(chevron.text() === '^' ? '⌄' : '^');
+        const $btn = $(this);
+        const $box = $btn.closest('.jewelry-specs-box');
+        const nextOpen = !$box.hasClass('is-open');
+        $box.toggleClass('is-open', nextOpen);
+        $btn.attr('aria-expanded', nextOpen ? 'true' : 'false');
+        $('#jlSpecsList').stop(true, true).slideToggle(180);
     });
 
     // 4. Mahsulotni bosganda 360° aylantirish (katalog va ichki sahifada, delegated)
@@ -451,11 +535,18 @@ jQuery(document).ready(function($) {
         const gallery = $(this).closest('.woocommerce-product-gallery');
         const wrapper = gallery.find('.woocommerce-product-gallery__wrapper');
         wrapper.toggleClass('is-spinning-360');
-        $(this).toggleClass('is-active', wrapper.hasClass('is-spinning-360'));
+        const spinning = wrapper.hasClass('is-spinning-360');
+        if (spinning) {
+            wrapper.find('img').css('transform-origin', 'center center');
+        }
+        $(this).toggleClass('is-active', spinning);
     });
 
     // Desktop Hover-Zoom Origin Tracking
     $(document).on('mousemove', '.single-product .woocommerce-product-gallery__image', function(e) {
+        if ($(this).closest('.woocommerce-product-gallery__wrapper').hasClass('is-spinning-360')) {
+            return;
+        }
         const rect = this.getBoundingClientRect();
         if (!rect.width || !rect.height) return;
         const x = ((e.clientX - rect.left) / rect.width) * 100;
@@ -508,10 +599,17 @@ jQuery(document).ready(function($) {
     }
 
     $(document).on('click', '.single-product .woocommerce-product-gallery__image, .single-product .woocommerce-product-gallery__image a', function(e) {
-        if ($(e.target).closest('.jl-single-360-btn').length) return;
+        if ($(e.target).closest('.jl-single-360-btn, .jl-single-zoom-btn').length) return;
         e.preventDefault();
         const $slide = $(this).closest('.woocommerce-product-gallery__image');
         const idx = $('.single-product .woocommerce-product-gallery__image').index($slide);
+        openProductLightbox(idx >= 0 ? idx : 0);
+    });
+    $(document).on('click', '.single-product .jl-single-zoom-btn', function(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        const $activeThumb = $('.single-product .flex-control-thumbs li img.flex-active').first();
+        const idx = $activeThumb.length ? $('.single-product .flex-control-thumbs li img').index($activeThumb) : 0;
         openProductLightbox(idx >= 0 ? idx : 0);
     });
     $(document).on('click', '#jlSpLbClose', closeProductLightbox);
@@ -612,10 +710,14 @@ jQuery(document).ready(function($) {
     function updateMobileStickyBar() {
         const $bar = $('#jlMobileStickyBar');
         const $cartForm = $('.single-product form.cart').first();
-        if (!$bar.length || !$cartForm.length) return;
+        if (!$bar.length || !$cartForm.length) {
+            $('body').removeClass('jl-sticky-bar-active');
+            return;
+        }
         const rect = $cartForm.get(0).getBoundingClientRect();
         const show = window.innerWidth <= 767 && rect.bottom < 20;
         $bar.toggleClass('is-visible', show).attr('aria-hidden', show ? 'false' : 'true');
+        $('body').toggleClass('jl-sticky-bar-active', show);
     }
     $(window).on('scroll resize', updateMobileStickyBar);
     $(document).on('click', '#jlMobileStickyAddBtn', function() {
@@ -626,7 +728,9 @@ jQuery(document).ready(function($) {
             showToast('Please choose product options first.');
             return;
         }
-        $form.find('button[type="submit"], .single_add_to_cart_button').first().trigger('click');
+        const $submit = $form.find('button[type="submit"], .single_add_to_cart_button').first();
+        if ($submit.prop('disabled')) return;
+        $submit.trigger('click');
     });
 
     // Modern Product Details: Desktop Tabs, Mobile Accordions & Read More Toggle
@@ -704,11 +808,253 @@ jQuery(document).ready(function($) {
         }
     });
 
-    // Single Product AJAX Add to Cart (sahifa yangilanmasdan savatga qo'shish)
+    // 4.5 Live Zero-Reload Shopping Bag Drawer & Authoritative Cart State Sync
+    const cartState = {
+        snapshot: null,
+        busy: false
+    };
+
+    function cartEsc(str) {
+        return String(str == null ? '' : str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function cartMoney(val) {
+        const n = Number(val || 0);
+        return '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
+    function cartApi(method, path, payload) {
+        const cfg = window.jlStoreConfig || {};
+        const restBase = (cfg.restUrl || '/wp-json/aurum/v1').replace(/\/$/, '');
+        const headers = { Accept: 'application/json' };
+        if (cfg.restNonce) headers['X-WP-Nonce'] = cfg.restNonce;
+        if (method !== 'GET') headers['Content-Type'] = 'application/json';
+        const opts = { method: method, credentials: 'same-origin', headers: headers };
+        if (method !== 'GET' && payload !== undefined) {
+            opts.body = JSON.stringify(payload);
+        }
+        return fetch(restBase + path, opts).then(function(res) {
+            return res.json().then(function(json) {
+                if (!res.ok || !json || json.success === false) {
+                    throw new Error((json && json.message) || 'Could not update cart.');
+                }
+                return json.data;
+            });
+        });
+    }
+
+    function updateCartBadge(count, pulse) {
+        const $badge = $('#jlHeaderCartCount');
+        const n = parseInt(count || 0, 10);
+        if (n > 0) {
+            $badge.text(String(n)).show();
+            if (pulse) {
+                $badge.removeClass('is-pop');
+                void ($badge[0] && $badge[0].offsetWidth);
+                $badge.addClass('is-pop');
+            }
+        } else {
+            $badge.text('0').hide();
+        }
+    }
+
+    function renderCartDrawer(snap) {
+        cartState.snapshot = snap;
+        const count = snap ? parseInt(snap.item_count || 0, 10) : 0;
+        updateCartBadge(count, false);
+
+        const $body = $('#jlCartDrawerBody');
+        const $foot = $('#jlCartDrawerFoot');
+        const $count = $('#jlCartDrawerCount');
+        if (!$body.length) return;
+
+        $count.text(String(count));
+
+        if (!snap || !Array.isArray(snap.items) || snap.items.length === 0) {
+            const shopUrl = (window.jlStoreConfig && window.jlStoreConfig.shopUrl) || '/shop/';
+            $body.html(
+                '<div class="jl-cart-drawer__empty">' +
+                    '<svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/></svg>' +
+                    '<p>Your shopping bag is currently empty.</p>' +
+                    '<a href="' + cartEsc(shopUrl) + '" class="jl-wishlist-browse">Explore Collection</a>' +
+                '</div>'
+            );
+            $foot.prop('hidden', true);
+            return;
+        }
+
+        const html = snap.items.map(function(it) {
+            const meta = it.proba ? '<span class="jl-cd-item__meta">' + cartEsc(it.proba) + ' Gold</span>' : '';
+            return (
+                '<div class="jl-cd-item" data-cart-key="' + cartEsc(it.cart_item_key) + '">' +
+                    '<a href="' + cartEsc(it.url) + '" class="jl-cd-item__img"><img src="' + cartEsc(it.image) + '" alt="' + cartEsc(it.name) + '" loading="lazy"></a>' +
+                    '<div class="jl-cd-item__info">' +
+                        '<a href="' + cartEsc(it.url) + '" class="jl-cd-item__name">' + cartEsc(it.name) + '</a>' +
+                        meta +
+                        '<div class="jl-cd-item__bottom">' +
+                            '<div class="jl-mini-qty">' +
+                                '<button type="button" class="jl-mini-qty__btn" data-cd-delta="-1" aria-label="Decrease quantity">−</button>' +
+                                '<span class="jl-mini-qty__val">' + Number(it.quantity) + '</span>' +
+                                '<button type="button" class="jl-mini-qty__btn" data-cd-delta="1" aria-label="Increase quantity">+</button>' +
+                            '</div>' +
+                            '<strong class="jl-cd-item__price">' + cartMoney(it.line_total) + '</strong>' +
+                        '</div>' +
+                    '</div>' +
+                    '<button type="button" class="jl-cd-item__del" data-cd-remove aria-label="Remove item">×</button>' +
+                '</div>'
+            );
+        }).join('');
+
+        $body.html(html);
+        $('#jlCartDrawerSubtotal').text(cartMoney(snap.subtotal));
+        const hasDisc = Number(snap.discount_total || 0) > 0;
+        $('#jlCartDrawerDiscRow').prop('hidden', !hasDisc);
+        $('#jlCartDrawerDiscount').text('−' + cartMoney(snap.discount_total));
+        const totalTxt = snap.total_formatted || cartMoney(snap.total);
+        $('#jlCartDrawerTotal').text(totalTxt);
+        $('#jlCartDrawerCheckoutBtn').text('Proceed to Checkout · ' + totalTxt + ' →');
+        $foot.prop('hidden', false);
+    }
+
+    function openCartDrawer(skipFetch) {
+        const $drawer = $('#jlCartDrawer');
+        const $backdrop = $('#jlCartBackdrop');
+        if (!$drawer.length) return;
+        // Close wishlist drawer if open
+        $('#jlWishlistDrawer').removeClass('is-open').attr('aria-hidden', 'true');
+        $('#jlWishlistBackdrop').removeClass('is-open');
+
+        $drawer.addClass('is-open').attr('aria-hidden', 'false');
+        $backdrop.addClass('is-open');
+        $('#jlHeaderCartTrigger').attr('aria-expanded', 'true');
+
+        if (!skipFetch) {
+            if (!cartState.snapshot) {
+                $('#jlCartDrawerBody').html('<div class="jl-cart-drawer__loading">Loading your bag...</div>');
+            }
+            cartApi('GET', '/cart').then(function(snap) {
+                renderCartDrawer(snap);
+            }).catch(function() {});
+        }
+    }
+
+    function closeCartDrawer() {
+        $('#jlCartDrawer').removeClass('is-open').attr('aria-hidden', 'true');
+        $('#jlCartBackdrop').removeClass('is-open');
+        $('#jlHeaderCartTrigger').attr('aria-expanded', 'false');
+    }
+
+    window.aurumCart = {
+        openDrawer: openCartDrawer,
+        closeDrawer: closeCartDrawer,
+        syncFromSnapshot: renderCartDrawer,
+        refresh: function() {
+            return cartApi('GET', '/cart').then(function(snap) {
+                renderCartDrawer(snap);
+                return snap;
+            });
+        }
+    };
+
+    $('#jlHeaderCartTrigger').on('click', function(e) {
+        if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+        if (document.body.classList.contains('woocommerce-cart') || document.body.classList.contains('woocommerce-checkout')) {
+            return;
+        }
+        e.preventDefault();
+        openCartDrawer(false);
+    });
+    $('#jlCartDrawerClose, #jlCartBackdrop').on('click', closeCartDrawer);
+    $(document).on('keydown', function(e) {
+        if (e.key === 'Escape' && $('#jlCartDrawer').hasClass('is-open')) {
+            closeCartDrawer();
+        }
+    });
+
+    // Clear entire shopping bag sequentially to avoid WooCommerce session lock races
+    $(document).on('click', '#jlCartDrawerClear', function(e) {
+        e.preventDefault();
+        if (cartState.busy) return;
+        const $btn = $(this);
+        const origLabel = $btn.text();
+        cartState.busy = true;
+        $btn.prop('disabled', true).text('Clearing...');
+
+        const getSnap = cartState.snapshot && Array.isArray(cartState.snapshot.items)
+            ? Promise.resolve(cartState.snapshot)
+            : cartApi('GET', '/cart');
+
+        getSnap
+            .then(function(snap) {
+                const items = (snap && Array.isArray(snap.items)) ? snap.items.slice() : [];
+                if (!items.length) {
+                    renderCartDrawer({ items: [], item_count: 0, subtotal: 0, discount_total: 0, total: 0, total_formatted: '$0.00' });
+                    return null;
+                }
+                return items.reduce(function(chain, item) {
+                    return chain.then(function() {
+                        return cartApi('POST', '/cart/update', { cart_item_key: item.cart_item_key, quantity: 0 });
+                    });
+                }, Promise.resolve(snap));
+            })
+            .then(function(finalSnap) {
+                if (finalSnap) {
+                    renderCartDrawer(finalSnap);
+                }
+                updateCartBadge(0, false);
+                showToast('Shopping bag cleared');
+            })
+            .catch(function(err) {
+                showToast((err && err.message) || 'Could not clear bag.');
+            })
+            .finally(function() {
+                cartState.busy = false;
+                $btn.prop('disabled', false).text(origLabel);
+            });
+    });
+
+    // Keep header cart count & drawer fresh on back/forward cache restore
+    window.addEventListener('pageshow', function(e) {
+        if (e.persisted && $('#jlHeaderCartTrigger').length) {
+            window.aurumCart.refresh().catch(function() {});
+        }
+    });
+
+    // Live quantity & remove inside Slide-Out Shopping Bag Drawer
+    $(document).on('click', '#jlCartDrawerBody [data-cd-delta], #jlCartDrawerBody [data-cd-remove]', function() {
+        if (cartState.busy) return;
+        const $btn = $(this);
+        const $row = $btn.closest('.jl-cd-item');
+        const key = $row.attr('data-cart-key');
+        const curQty = parseInt($row.find('.jl-mini-qty__val').text(), 10) || 1;
+        const nextQty = $btn.is('[data-cd-remove]') ? 0 : Math.max(0, curQty + parseInt($btn.attr('data-cd-delta'), 10));
+
+        cartState.busy = true;
+        $row.addClass('is-updating');
+        cartApi('POST', '/cart/update', { cart_item_key: key, quantity: nextQty })
+            .then(function(snap) {
+                renderCartDrawer(snap);
+                updateCartBadge(snap.item_count, true);
+            })
+            .catch(function(err) {
+                showToast(err.message || 'Could not update quantity.');
+            })
+            .finally(function() {
+                cartState.busy = false;
+                $row.removeClass('is-updating');
+            });
+    });
+
+    // Single Product Zero-Reload Add to Cart (updates badge, drawer & WooCommerce session cleanly)
     $(document).on('submit', '.single-product form.cart', function(e) {
         const $form = $(this);
         const $btn = $form.find('button[type="submit"], button.single_add_to_cart_button').first();
-        if (!$btn.length || $form.hasClass('variations_form') && !$form.find('input[name="variation_id"]').val()) {
+        if (!$btn.length || ($form.hasClass('variations_form') && !$form.find('input[name="variation_id"]').val())) {
             return;
         }
         e.preventDefault();
@@ -718,45 +1064,96 @@ jQuery(document).ready(function($) {
         $btn.prop('disabled', true).addClass('is-loading');
 
         const formData = new FormData(this);
-        if (!formData.has('add-to-cart') && $btn.val()) {
-            formData.append('add-to-cart', $btn.val());
-        }
-        const postUrl = $form.attr('action') || window.location.href;
+        const productId = parseInt(formData.get('add-to-cart') || $btn.val() || formData.get('product_id') || '0', 10);
+        const variationId = parseInt(formData.get('variation_id') || '0', 10);
+        const quantity = Math.max(1, parseInt(formData.get('quantity') || '1', 10));
+        const variation = {};
+        formData.forEach(function(val, key) {
+            if (key.indexOf('attribute_') === 0) variation[key] = val;
+        });
 
-        fetch(postUrl, {
-            method: 'POST',
-            body: formData,
-            credentials: 'same-origin'
+        cartApi('POST', '/cart/add', {
+            product_id: productId,
+            variation_id: variationId,
+            quantity: quantity,
+            variation: variation
         })
-        .then(function(res) { return res.text(); })
-        .then(function(html) {
-            const doc = new DOMParser().parseFromString(html, 'text/html');
-            const newCountEl = doc.getElementById('jlHeaderCartCount');
-            if (newCountEl) {
-                const countTxt = newCountEl.textContent.trim();
-                const $badge = $('#jlHeaderCartCount');
-                if (countTxt && parseInt(countTxt, 10) > 0) {
-                    $badge.text(countTxt).show();
-                } else {
-                    $badge.hide();
-                }
-            }
-            const errEl = doc.querySelector('.woocommerce-error');
-            if (errEl) {
-                showToast(errEl.textContent.trim());
-            } else {
-                showToast('Added to cart!');
-                $btn.addClass('is-added').text('✓ Added to cart');
-                setTimeout(function() { $btn.removeClass('is-added').html(origHtml); }, 1800);
-            }
+        .then(function(snap) {
+            renderCartDrawer(snap);
+            updateCartBadge(snap.item_count, true);
+            showToast('Added to bag · ' + (snap.total_formatted || ''));
+            $btn.addClass('is-added').text('✓ Added to bag');
+            setTimeout(function() { $btn.removeClass('is-added').html(origHtml); }, 1800);
+            openCartDrawer(true);
         })
-        .catch(function() {
-            $form[0].submit();
+        .catch(function(err) {
+            showToast((err && err.message) || 'Could not add item to bag.');
         })
         .finally(function() {
             $btn.prop('disabled', false).removeClass('is-loading');
         });
     });
+
+    // Archive / Card Quick Add-to-Cart buttons (capture phase prevents WooCommerce's legacy double-request & icon wipe)
+    const CART_LOADING_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>';
+    const CART_CHECK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+
+    document.addEventListener('click', function(e) {
+        const targetEl = e.target && e.target.closest
+            ? e.target.closest('a.add_to_cart_button[data-product_id], button.add_to_cart_button[data-product_id]')
+            : null;
+        if (!targetEl) return;
+        const $btn = $(targetEl);
+        if ($btn.hasClass('product_type_variable') || $btn.hasClass('product_type_external')) return;
+        const pid = parseInt($btn.attr('data-product_id') || '0', 10);
+        if (!pid) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        if ($btn.hasClass('is-loading')) return;
+
+        const isCircle = $btn.hasClass('jl-circle-cart-btn');
+        if (!targetEl.dataset.jlOrigHtml) {
+            targetEl.dataset.jlOrigHtml = targetEl.innerHTML;
+        }
+        const origHtml = targetEl.dataset.jlOrigHtml;
+
+        $btn.addClass('is-loading').removeClass('added is-added');
+        if (isCircle) {
+            targetEl.innerHTML = CART_LOADING_SVG;
+        } else {
+            $btn.text('Adding...');
+        }
+
+        cartApi('POST', '/cart/add', { product_id: pid, quantity: parseInt($btn.attr('data-quantity') || '1', 10) || 1 })
+            .then(function(snap) {
+                renderCartDrawer(snap);
+                updateCartBadge(snap.item_count, true);
+                showToast('Added to bag · ' + (snap.total_formatted || ''));
+                $btn.addClass('is-added').removeClass('added');
+                if (isCircle) {
+                    targetEl.innerHTML = CART_CHECK_SVG;
+                } else {
+                    $btn.text('✓ Added');
+                }
+                setTimeout(function() {
+                    $btn.removeClass('is-added added');
+                    targetEl.innerHTML = origHtml;
+                }, 1600);
+                if (document.body.classList.contains('woocommerce-cart')) {
+                    window.location.reload();
+                } else {
+                    openCartDrawer(true);
+                }
+            })
+            .catch(function(err) {
+                showToast((err && err.message) || 'Could not add item.');
+                targetEl.innerHTML = origHtml;
+            })
+            .finally(function() {
+                $btn.removeClass('is-loading');
+            });
+    }, true);
 
     // 5. Savatcha va Checkout (WooCommerce Blocks) tarjimasi, USD ekvivalenti va UI yaxshilash
     let isUpdatingCartUI = false;
@@ -955,7 +1352,51 @@ jQuery(document).ready(function($) {
         }
     });
 
-    // 9. Header "Catalog" tugmasi bosilganda kategoriyalar dropdown menyusini ochish/yopish
+    // 9. Header "Catalog" tugmasi + Mobile Navigation Slide-Over Drawer
+    function openMobileNavDrawer() {
+        const $drawer = $('#jlMobileNavDrawer');
+        const $backdrop = $('#jlMobileNavBackdrop');
+        if (!$drawer.length) return;
+        closeWishlistDrawer();
+        closeCartDrawer();
+        $drawer.addClass('is-open').attr('aria-hidden', 'false');
+        $backdrop.addClass('is-open').attr('aria-hidden', 'false');
+        $('#jlMobileMenuTrigger').attr('aria-expanded', 'true');
+        $('body').addClass('jl-mobile-nav-open');
+    }
+
+    function closeMobileNavDrawer() {
+        $('#jlMobileNavDrawer').removeClass('is-open').attr('aria-hidden', 'true');
+        $('#jlMobileNavBackdrop').removeClass('is-open').attr('aria-hidden', 'true');
+        $('#jlMobileMenuTrigger').attr('aria-expanded', 'false');
+        $('body').removeClass('jl-mobile-nav-open');
+    }
+
+    $(document).on('click', '#jlMobileMenuTrigger', function(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if ($('#jlMobileNavDrawer').hasClass('is-open')) {
+            closeMobileNavDrawer();
+        } else {
+            openMobileNavDrawer();
+        }
+    });
+
+    $(document).on('click', '#jlMobileNavClose, #jlMobileNavBackdrop', function(e) {
+        e.preventDefault();
+        closeMobileNavDrawer();
+    });
+
+    $(document).on('click', '#jlMobileNavDrawer a[href]', function() {
+        closeMobileNavDrawer();
+    });
+
+    $(window).on('resize', function() {
+        if (window.innerWidth > 991 && $('#jlMobileNavDrawer').hasClass('is-open')) {
+            closeMobileNavDrawer();
+        }
+    });
+
     $(document).on('click', '#jlCatalogTrigger', function(e) {
         e.preventDefault();
         e.stopPropagation();
@@ -973,6 +1414,7 @@ jQuery(document).ready(function($) {
     $(document).on('keydown', function(e) {
         if (e.key === 'Escape') {
             $('.jl-catalog-dropdown.is-open').removeClass('is-open').find('#jlCatalogTrigger').attr('aria-expanded', 'false');
+            closeMobileNavDrawer();
         }
     });
 
@@ -1023,7 +1465,15 @@ jQuery(document).ready(function($) {
             $gallery.css('opacity', '1');
             const rotateLabel = (window.jlStoreConfig && window.jlStoreConfig.rotate360) || '360° Rotate';
             if (!$gallery.find('.jl-single-360-btn').length) {
-                $gallery.append('<button type="button" class="jl-single-360-btn">' + rotateLabel + '</button>');
+                const spinSvg = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>';
+                $gallery.append('<button type="button" class="jl-single-360-btn">' + spinSvg + '<span>' + escapeHtml(rotateLabel) + '</span></button>');
+            }
+            if (!$gallery.find('.jl-single-zoom-btn').length) {
+                const zoomSvg = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>';
+                $gallery.append('<button type="button" class="jl-single-zoom-btn" aria-label="Expand full screen view">' + zoomSvg + '<span>Inspect</span></button>');
+            }
+            if (!$gallery.find('.jl-gallery-hint').length) {
+                $gallery.append('<div class="jl-gallery-hint" aria-hidden="true">Hover to magnify · Click to view fullscreen</div>');
             }
         }
 
@@ -1041,6 +1491,10 @@ jQuery(document).ready(function($) {
         initModernProductDescription();
         initVariationSwatches();
         updateMobileStickyBar();
+        prefetchBuybackRates();
+        if (window.AurumProduct360 && typeof window.AurumProduct360.initAll === 'function') {
+            window.AurumProduct360.initAll();
+        }
     }
 
     initDynamicPageComponents();
@@ -1097,19 +1551,44 @@ jQuery(document).ready(function($) {
         $temp.remove();
     });
 
+    // 7.5 Ask Jeweler (Opens Concierge Popover pre-filled with piece details)
+    $(document).on('click', '.jl-ask-jeweler-btn', function(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        const name = $(this).attr('data-product-name') || '';
+        const sku = $(this).attr('data-product-sku') || '';
+        const $pop = $('#jlConciergePopover');
+        const $btn = $('#jlConciergeBtn');
+        if ($pop.length) {
+            $pop.addClass('is-open').attr('aria-hidden', 'false');
+            $btn.attr('aria-expanded', 'true');
+            const $msg = $pop.find('textarea[name="message"]');
+            if ($msg.length && !$msg.val().trim() && name) {
+                const ref = sku ? ' (SKU: ' + sku + ')' : '';
+                $msg.val('Hello, I would like to inquire about ' + name + ref + '.');
+            }
+            const $nameField = $pop.find('input[name="full_name"]');
+            if ($nameField.length) {
+                setTimeout(function() { $nameField.trigger('focus'); }, 120);
+            }
+        } else {
+            window.location.href = '/contact/';
+        }
+    });
+
     // 8. Floating Concierge Popover
     $(document).on('click', '#jlConciergeBtn', function(e) {
         e.preventDefault();
         e.stopPropagation();
         const $pop = $('#jlConciergePopover');
         const opening = !$pop.hasClass('is-open');
-        $pop.toggleClass('is-open', opening);
+        $pop.toggleClass('is-open', opening).attr('aria-hidden', opening ? 'false' : 'true');
         $(this).attr('aria-expanded', opening ? 'true' : 'false');
     });
 
     $(document).on('click', function(e) {
-        if (!$(e.target).closest('.jl-concierge-wrap').length) {
-            $('#jlConciergePopover').removeClass('is-open');
+        if (!$(e.target).closest('.jl-concierge-wrap, .jl-ask-jeweler-btn').length) {
+            $('#jlConciergePopover').removeClass('is-open').attr('aria-hidden', 'true');
             $('#jlConciergeBtn').attr('aria-expanded', 'false');
         }
     });
@@ -1217,7 +1696,7 @@ jQuery(document).ready(function($) {
             $(this).toggleClass('current-menu-item', linkPath === targetPath);
         });
 
-        $('.jl-catalog-menu-item').each(function() {
+        $('.jl-catalog-menu-item, .jl-mobile-nav-link').each(function() {
             const href = $(this).attr('href') || '';
             let linkPath = '';
             try { linkPath = normalizePath(new URL(href, window.location.origin).pathname); } catch (e) {}
@@ -1235,6 +1714,8 @@ jQuery(document).ready(function($) {
         $('#jlConciergePopover').removeClass('is-open');
         $('#jlConciergeBtn').attr('aria-expanded', 'false');
         closeWishlistDrawer();
+        closeCartDrawer();
+        closeMobileNavDrawer();
 
         $bar.removeClass('is-done').addClass('is-loading');
         $content.addClass('jl-content-loading');
@@ -1343,11 +1824,23 @@ jQuery(document).ready(function($) {
         if ($(this).is('[download], .ajax_add_to_cart, .add_to_cart_button')) return;
 
         const href = $(this).attr('href');
+        if (href && href.charAt(0) === '#' && href.length > 1 && !$(this).is('#jlHeaderWishlist, #jlMyAccWishStat')) {
+            let $anchorTarget = $(href);
+            if (!$anchorTarget.length && href === '#jlCollectionsSection') {
+                $anchorTarget = $('#jlInspiredSection, #main').first();
+            }
+            if ($anchorTarget.length) {
+                e.preventDefault();
+                $anchorTarget.get(0).scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
+            return;
+        }
         if (!isPjaxEligibleUrl(href)) return;
 
         const fullUrl = new URL(href, window.location.origin).href;
         if (fullUrl === window.location.href) {
             e.preventDefault();
+            $('.jl-catalog-dropdown.is-open').removeClass('is-open').find('#jlCatalogTrigger').attr('aria-expanded', 'false');
             window.scrollTo({ top: 0, behavior: 'smooth' });
             return;
         }
@@ -1434,7 +1927,7 @@ jQuery(document).ready(function($) {
     const EYE_OFF_SVG  = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c6.5 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3.5 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/></svg>';
 
     function enhancePasswordInputs(scope) {
-        $(scope || document).find('#customer_login input[type="password"], .jl-modal-auth-form input[type="password"], .woocommerce-EditAccountForm input[type="password"]').each(function() {
+        $(scope || document).find('#customer_login input[type="password"], .jl-modal-auth-form input[type="password"], .woocommerce-EditAccountForm input[type="password"], .woocommerce-ResetPassword input[type="password"], .lost_reset_password input[type="password"]').each(function() {
             const $inp = $(this);
             let $wrap = $inp.closest('.password-input');
             if (!$wrap.length) {
@@ -1451,6 +1944,22 @@ jQuery(document).ready(function($) {
     // Re-run briefly after WooCommerce's own password script finishes mounting
     setTimeout(function() { enhancePasswordInputs(document); }, 250);
 
+    // Mount live requirements checklist dynamically on My Account Edit Account New Password input
+    if ($('.woocommerce-EditAccountForm input[name="password_1"]').length && !$('#jlEditPwStrength').length) {
+        $('.woocommerce-EditAccountForm input[name="password_1"]').closest('.password-input').after(
+            '<div class="jl-pw-strength" id="jlEditPwStrength" aria-live="polite" style="margin-top:8px;">' +
+                '<div class="jl-pw-strength__bars"><span></span><span></span><span></span><span></span></div>' +
+                '<span class="jl-pw-strength__text">Use at least 8 characters with uppercase, lowercase, and numbers</span>' +
+                '<ul class="jl-pw-reqs" aria-label="Password requirements">' +
+                    '<li data-req="len">At least 8 characters</li>' +
+                    '<li data-req="upper">One uppercase (A-Z)</li>' +
+                    '<li data-req="lower">One lowercase (a-z)</li>' +
+                    '<li data-req="num">One number (0-9)</li>' +
+                '</ul>' +
+            '</div>'
+        );
+    }
+
     $(document).on('click', '.jl-pw-toggle', function(e) {
         e.preventDefault();
         const $btn = $(this);
@@ -1466,20 +1975,26 @@ jQuery(document).ready(function($) {
     // Password Strength Evaluator
     function evalPasswordStrength(pw) {
         const val = String(pw || '');
-        if (!val) return { score: 0, text: 'Use at least 8 characters with letters and numbers' };
+        const reqs = {
+            len: val.length >= 8 && val.length <= 128,
+            upper: /[A-Z]/.test(val),
+            lower: /[a-z]/.test(val),
+            num: /\d/.test(val),
+        };
+        if (!val) return { score: 0, reqs: reqs, text: 'Use at least 8 characters with uppercase, lowercase, and numbers' };
         let score = 0;
-        if (val.length >= 8) score++;
-        if (/[a-z]/.test(val) && /[A-Z]/.test(val)) score++;
-        if (/\d/.test(val)) score++;
+        if (reqs.len) score++;
+        if (reqs.upper && reqs.lower) score++;
+        if (reqs.num) score++;
         if (/[^A-Za-z0-9]/.test(val) || val.length >= 12) score++;
-        if (val.length < 8) score = Math.min(score, 1);
+        if (!reqs.len) score = 1;
         const labels = {
-            1: 'Weak — minimum 8 characters required',
-            2: 'Fair — add uppercase letters or numbers',
+            1: 'Weak — complete all requirements below',
+            2: 'Fair — add uppercase, lowercase & numbers',
             3: 'Good — strong password',
             4: 'Strong — excellent account security',
         };
-        return { score: Math.max(1, score), text: labels[Math.max(1, score)] };
+        return { score: Math.max(1, score), reqs: reqs, text: labels[Math.max(1, score)] };
     }
 
     function updateStrengthMeter($input, $meter) {
@@ -1487,6 +2002,11 @@ jQuery(document).ready(function($) {
         const res = evalPasswordStrength($input.val());
         $meter.attr('data-score', res.score);
         $meter.find('.jl-pw-strength__text').text(res.text);
+        if (res.reqs) {
+            Object.keys(res.reqs).forEach(function(key) {
+                $meter.find('.jl-pw-reqs li[data-req="' + key + '"]').toggleClass('is-met', Boolean(res.reqs[key]));
+            });
+        }
     }
 
     $(document).on('input', '#reg_password', function() {
@@ -1498,6 +2018,9 @@ jQuery(document).ready(function($) {
         updateStrengthMeter($(this), $('#jlModalPwStrength'));
         const $confirm = $('#jlModalRegConfirm');
         if ($confirm.val()) validateAuthField($confirm);
+    });
+    $(document).on('input', '.woocommerce-EditAccountForm input[name="password_1"]', function() {
+        updateStrengthMeter($(this), $('#jlEditPwStrength'));
     });
 
     // Inline Field Validation Helper
@@ -1532,31 +2055,43 @@ jQuery(document).ready(function($) {
         const rawVal = String($inp.val() || '');
         const $form = $inp.closest('form');
 
-        if (name === 'first_name' || name === 'billing_first_name') {
+        if (name === 'first_name' || name === 'billing_first_name' || name === 'account_first_name') {
             return setFieldValidity($inp, val.length < 2 ? 'Please enter your first name (at least 2 characters).' : '');
         }
-        if (name === 'last_name' || name === 'billing_last_name') {
+        if (name === 'last_name' || name === 'billing_last_name' || name === 'account_last_name') {
             return setFieldValidity($inp, val.length < 2 ? 'Please enter your last name (at least 2 characters).' : '');
         }
-        if (name === 'email') {
+        if (name === 'email' || name === 'account_email') {
             const ok = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val);
             return setFieldValidity($inp, !ok ? 'Please enter a valid email address.' : '');
         }
-        if (name === 'identifier' || name === 'username') {
-            return setFieldValidity($inp, val.length < 2 ? 'Please enter your email address or username.' : '');
+        if (name === 'billing_phone') {
+            const pNorm = normalizePhoneClient(val);
+            if (!pNorm.valid) return setFieldValidity($inp, pNorm.error);
+            if (!pNorm.empty) $inp.val(pNorm.display);
+            return setFieldValidity($inp, '');
         }
-        if (name === 'password') {
-            const isReg = $form.hasClass('register') || $form.attr('id') === 'jlModalRegisterForm';
-            if (isReg && rawVal.length < 8) {
-                return setFieldValidity($inp, 'Password must be at least 8 characters long.');
-            }
-            if (!isReg && rawVal.length < 1) {
+        if (name === 'identifier' || name === 'username') {
+            $inp.val(val);
+            return setFieldValidity($inp, val.length < 2 ? 'Please enter your email, phone number, or username.' : '');
+        }
+        if (name === 'password' || name === 'password_1') {
+            const isReg = $form.hasClass('register') || $form.attr('id') === 'jlModalRegisterForm' || name === 'password_1';
+            if (name === 'password_1' && rawVal === '') return setFieldValidity($inp, '');
+            if (isReg) {
+                if (rawVal.length < 8) return setFieldValidity($inp, 'Password must be at least 8 characters long.');
+                if (!/[A-Z]/.test(rawVal)) return setFieldValidity($inp, 'Password must include at least one uppercase letter (A-Z).');
+                if (!/[a-z]/.test(rawVal)) return setFieldValidity($inp, 'Password must include at least one lowercase letter (a-z).');
+                if (!/\d/.test(rawVal)) return setFieldValidity($inp, 'Password must include at least one number (0-9).');
+            } else if (rawVal.length < 1) {
                 return setFieldValidity($inp, 'Please enter your password.');
             }
             return setFieldValidity($inp, '');
         }
-        if (name === 'confirm_password') {
-            const pwVal = String($form.find('input[name="password"]').val() || '');
+        if (name === 'confirm_password' || name === 'password_2') {
+            const targetPwName = name === 'password_2' ? 'password_1' : 'password';
+            const pwVal = String($form.find('input[name="' + targetPwName + '"]').val() || '');
+            if (name === 'password_2' && pwVal === '' && rawVal === '') return setFieldValidity($inp, '');
             if (!rawVal) {
                 return setFieldValidity($inp, 'Please confirm your password.');
             }
@@ -1568,7 +2103,7 @@ jQuery(document).ready(function($) {
         return true;
     }
 
-    $(document).on('blur', '#customer_login form input.input-text, .jl-modal-auth-form input', function() {
+    $(document).on('blur', '#customer_login form input.input-text, .jl-modal-auth-form input, .woocommerce-EditAccountForm input.input-text', function() {
         if ($(this).attr('type') === 'checkbox') return;
         validateAuthField($(this));
     });
@@ -1580,7 +2115,7 @@ jQuery(document).ready(function($) {
     $(document).on('submit', '#customer_login form.register', function(e) {
         const $form = $(this);
         let allValid = true;
-        $form.find('input[name="first_name"], input[name="last_name"], input[name="email"], input[name="password"], input[name="confirm_password"]').each(function() {
+        $form.find('input[name="first_name"], input[name="last_name"], input[name="email"], input[name="billing_phone"], input[name="password"], input[name="confirm_password"]').each(function() {
             if (!validateAuthField($(this))) {
                 allValid = false;
             }
@@ -1599,6 +2134,7 @@ jQuery(document).ready(function($) {
         const $form = $(this);
         const $user = $form.find('input[name="username"]');
         const $pass = $form.find('input[name="password"]');
+        $user.val(String($user.val() || '').trim());
         const ok1 = validateAuthField($user);
         const ok2 = validateAuthField($pass);
         if (!ok1 || !ok2) {
@@ -1607,6 +2143,25 @@ jQuery(document).ready(function($) {
         }
         const $btn = $form.find('button[type="submit"]');
         $btn.addClass('is-loading').text('Signing in...');
+    });
+
+    $(document).on('submit', '.woocommerce-EditAccountForm', function(e) {
+        const $form = $(this);
+        let allValid = true;
+        $form.find('input[name="account_first_name"], input[name="account_last_name"], input[name="account_email"], input[name="billing_phone"], input[name="password_1"], input[name="password_2"]').each(function() {
+            if (!validateAuthField($(this))) allValid = false;
+        });
+        const newPw = String($form.find('input[name="password_1"]').val() || '');
+        const curPw = $form.find('input[name="password_current"]');
+        if (newPw !== '' && curPw.length && String(curPw.val() || '') === '') {
+            setFieldValidity(curPw, 'Please enter your current password to set a new password.');
+            allValid = false;
+        }
+        if (!allValid) {
+            e.preventDefault();
+            const $firstBad = $form.find('.is-invalid input').first();
+            if ($firstBad.length) $firstBad.trigger('focus');
+        }
     });
 
     // Mobile Segmented Tabs on /my-account/
@@ -1637,11 +2192,12 @@ jQuery(document).ready(function($) {
         $(this).addClass('is-loading');
     });
 
-    // Storefront Quick Auth Modal (Open / Close / Switch Tabs / AJAX Submit)
+    // Storefront Quick Auth Modal (Open / Close / Switch Tabs / AJAX Submit / Forgot Password)
     function setAuthModalTab(mode, prefillEmail) {
-        const target = mode === 'register' ? 'register' : 'login';
+        const target = mode === 'register' ? 'register' : (mode === 'forgot' ? 'forgot' : 'login');
         $('#jlAuthModal .jl-auth-modal__tab').each(function() {
-            const active = $(this).data('modal-tab') === target;
+            const tabTarget = target === 'forgot' ? 'login' : target;
+            const active = $(this).data('modal-tab') === tabTarget;
             $(this).toggleClass('is-active', active).attr('aria-selected', active ? 'true' : 'false');
         });
         $('#jlAuthModal .jl-auth-modal__pane').each(function() {
@@ -1652,6 +2208,12 @@ jQuery(document).ready(function($) {
         } else if (prefillEmail && target === 'register') {
             $('#jlModalRegEmail').val(prefillEmail);
             $('#jlModalRegFirst').trigger('focus');
+        } else if (target === 'forgot') {
+            const curLoginId = String($('#jlModalLoginEmail').val() || '').trim();
+            if (curLoginId && !$('#jlModalForgotId').val()) {
+                $('#jlModalForgotId').val(curLoginId);
+            }
+            $('#jlModalForgotId').trigger('focus');
         }
     }
 
@@ -1696,8 +2258,14 @@ jQuery(document).ready(function($) {
             closeAuthModal();
         }
     });
-    $(document).on('click', '#jlAuthModal .jl-auth-modal__tab', function() {
+    $(document).on('click', '#jlAuthModal .jl-auth-modal__tab, #jlAuthModal [data-modal-tab]', function() {
         setAuthModalTab($(this).data('modal-tab'));
+    });
+    $(document).on('click', '[data-open-forgot-pane]', function(e) {
+        if ($('#jlModalForgotForm').length) {
+            e.preventDefault();
+            setAuthModalTab('forgot');
+        }
     });
 
     function setButtonLoading($btn, loading, loadingLabel) {
@@ -1731,18 +2299,59 @@ jQuery(document).ready(function($) {
         });
     });
 
-    // AJAX Modal Registration (with Strict Duplicate Email Detection -> Switch to Sign In CTA)
+    // AJAX Modal Forgot Password
+    $(document).on('submit', '#jlModalForgotForm', function(e) {
+        e.preventDefault();
+        const $form = $(this);
+        const $alert = $form.find('.jl-modal-alert').removeClass('is-error is-success').empty();
+        const $id = $form.find('[name="identifier"]');
+        if (!validateAuthField($id)) return;
+
+        const $btn = $form.find('.jl-auth-submit-btn');
+        setButtonLoading($btn, true, 'Sending...');
+
+        apiRequest('/auth/forgot-password', 'POST', {
+            identifier: $id.val().trim(),
+        }).then(function(res) {
+            setButtonLoading($btn, false);
+            const msg = (res && res.data && res.data.message) || 'Password reset instructions have been sent if the account exists.';
+            $alert.addClass('is-success').text(msg);
+            showToast('Password reset link dispatched');
+        }).catch(function(err) {
+            setButtonLoading($btn, false);
+            $alert.addClass('is-error').text((err && err.message) || 'Could not process password reset.');
+        });
+    });
+
+    // Clean Client-Side + Server-Side Sign Out
+    $(document).on('click', '.jl-logout-trigger', function(e) {
+        e.preventDefault();
+        const href = $(this).attr('href') || storeCfg.myAccountUrl || '/my-account/';
+        apiRequest('/auth/logout', 'POST', {}).then(function(res) {
+            storeCfg.isLoggedIn = false;
+            if (res && res.data && res.data.rest_nonce) storeCfg.restNonce = res.data.rest_nonce;
+            try { localStorage.removeItem('jl_wishlist'); localStorage.removeItem('jl_wishlist_items'); } catch (ex) {}
+            showToast('Signed out safely');
+            window.location.href = storeCfg.myAccountUrl || '/my-account/';
+        }).catch(function() {
+            window.location.href = href;
+        });
+    });
+
+    // AJAX Modal Registration (with Strict Duplicate Email/Phone Detection -> Switch to Sign In CTA)
     $(document).on('submit', '#jlModalRegisterForm', function(e) {
         e.preventDefault();
         const $form = $(this);
         const $alert = $form.find('.jl-modal-alert').removeClass('is-error is-success').empty();
         let valid = true;
-        $form.find('input[name="first_name"], input[name="last_name"], input[name="email"], input[name="password"], input[name="confirm_password"]').each(function() {
+        $form.find('input[name="first_name"], input[name="last_name"], input[name="email"], input[name="billing_phone"], input[name="password"], input[name="confirm_password"]').each(function() {
             if (!validateAuthField($(this))) valid = false;
         });
         if (!valid) return;
 
         const emailVal = $form.find('[name="email"]').val().trim();
+        const rawPhone = String($form.find('[name="billing_phone"]').val() || '').trim();
+        const phoneNorm = normalizePhoneClient(rawPhone);
         const $btn = $form.find('.jl-auth-submit-btn');
         setButtonLoading($btn, true, 'Creating account...');
 
@@ -1750,6 +2359,7 @@ jQuery(document).ready(function($) {
             first_name: $form.find('[name="first_name"]').val().trim(),
             last_name: $form.find('[name="last_name"]').val().trim(),
             email: emailVal,
+            billing_phone: (!phoneNorm.empty && phoneNorm.valid) ? phoneNorm.display : rawPhone,
             password: $form.find('[name="password"]').val(),
             confirm_password: $form.find('[name="confirm_password"]').val(),
         }).then(function(res) {

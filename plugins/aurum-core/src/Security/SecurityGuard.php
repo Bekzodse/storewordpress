@@ -42,8 +42,85 @@ final class SecurityGuard {
         add_filter('authenticate', [$this, 'block_deactivated_users'], 30, 3);
         add_action('wp_login_failed', [$this, 'log_failed_login'], 10, 2);
         add_action('send_headers', [$this, 'send_security_headers']);
+        add_filter('rest_pre_dispatch', [$this, 'restrict_wp_core_user_enumeration'], 10, 3);
+        add_action('rest_api_init', [$this, 'harden_rest_cors'], 20);
         add_filter('request_uri_items', [$this, 'allow_local_wp_login_redirect_uri'], 10);
         add_filter('query_string_items', [$this, 'allow_local_wp_login_redirect_qs'], 10);
+    }
+
+    /**
+     * Block unauthenticated / non-admin user enumeration via /wp/v2/users endpoints.
+     */
+    public function restrict_wp_core_user_enumeration($result, $server, $request) {
+        if ($result !== null) {
+            return $result;
+        }
+        $route = is_object($request) && method_exists($request, 'get_route') ? (string) $request->get_route() : '';
+        if (preg_match('#^/wp/v2/users(?:/|$)#', $route)) {
+            if (!is_user_logged_in()) {
+                return new WP_Error('rest_not_logged_in', 'Authentication required.', ['status' => 401]);
+            }
+            if (!current_user_can('list_users') && !current_user_can('manage_options')) {
+                Logger::security('wp_user_enum_blocked', 'Blocked non-admin attempt to query /wp/v2/users.', ['user_id' => get_current_user_id()]);
+                return new WP_Error('rest_forbidden', 'Administrator privileges required.', ['status' => 403]);
+            }
+        }
+        return $result;
+    }
+
+    /**
+     * Enforce strict allowlist CORS (never wildcard '*' with credentials) & security headers on REST responses.
+     */
+    public function harden_rest_cors(): void {
+        remove_filter('rest_pre_serve_request', 'rest_send_cors_headers');
+        add_filter('rest_pre_serve_request', [$this, 'serve_hardened_rest_headers'], 15, 4);
+    }
+
+    private function get_allowed_origins(): array {
+        $origins = [];
+        foreach ([home_url(), site_url()] as $u) {
+            $p = wp_parse_url($u);
+            if (!empty($p['scheme']) && !empty($p['host'])) {
+                $origins[] = strtolower($p['scheme'] . '://' . $p['host'] . (!empty($p['port']) ? ':' . $p['port'] : ''));
+            }
+        }
+        $extra = self::get_secret('AURUM_ALLOWED_ORIGINS', 'jl_allowed_origins', '');
+        if ($extra !== '') {
+            foreach (explode(',', $extra) as $item) {
+                $item = strtolower(trim($item));
+                if ($item !== '' && $item !== '*') {
+                    $origins[] = rtrim($item, '/');
+                }
+            }
+        }
+        return array_values(array_unique($origins));
+    }
+
+    public function serve_hardened_rest_headers($served, $result, $request, $server) {
+        if (!headers_sent()) {
+            $origin = get_http_origin();
+            if ($origin) {
+                $norm_origin = strtolower(rtrim($origin, '/'));
+                if (in_array($norm_origin, $this->get_allowed_origins(), true)) {
+                    header('Access-Control-Allow-Origin: ' . esc_url_raw($origin));
+                    header('Access-Control-Allow-Credentials: true');
+                    header('Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS');
+                    header('Access-Control-Allow-Headers: Authorization, Content-Type, X-WP-Nonce, X-Aurum-Auth-Nonce');
+                    header('Access-Control-Expose-Headers: X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, Retry-After');
+                    header('Vary: Origin', false);
+                }
+            }
+            header('X-Content-Type-Options: nosniff');
+            header('X-Frame-Options: SAMEORIGIN');
+            header('Referrer-Policy: strict-origin-when-cross-origin');
+            header("Content-Security-Policy: frame-ancestors 'self'; base-uri 'self'; object-src 'none'");
+            $route = is_object($request) && method_exists($request, 'get_route') ? (string) $request->get_route() : '';
+            if (preg_match('#^/aurum/v1/(auth|me|checkout|users|payments|wc/payments|security)#', $route)) {
+                header('Cache-Control: no-store, no-cache, must-revalidate, private');
+                header('Pragma: no-cache');
+            }
+        }
+        return $served;
     }
 
     /**
@@ -184,8 +261,9 @@ final class SecurityGuard {
         header('Referrer-Policy: strict-origin-when-cross-origin');
         header('X-XSS-Protection: 1; mode=block');
         header('Permissions-Policy: geolocation=(), microphone=(), camera=()');
+        header("Content-Security-Policy: frame-ancestors 'self'; base-uri 'self'; object-src 'none'");
         $uri = (string) ($_SERVER['REQUEST_URI'] ?? '');
-        if (strpos($uri, '/my-account') !== false || strpos($uri, '/wp-login.php') !== false) {
+        if (strpos($uri, '/my-account') !== false || strpos($uri, '/wp-login.php') !== false || strpos($uri, '/checkout') !== false) {
             header('Cache-Control: no-store, no-cache, must-revalidate, private');
             header('Pragma: no-cache');
         }

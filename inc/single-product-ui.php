@@ -1,13 +1,14 @@
 <?php
 /**
- * AURUM Store — Single Product Page UI/UX Enhancements
+ * AURUM Store — Single Product Page UI/UX Enhancements (Haute Joaillerie Edition)
  *
- * Uses official WooCommerce hooks (`woocommerce_before_single_product`,
- * `woocommerce_single_product_summary`, `woocommerce_after_single_product`)
- * cleanly inside the child theme:
- *  - Minimal Breadcrumbs (`Home / Category / Product Name`)
+ * Uses official WooCommerce hooks cleanly inside the child theme:
+ *  - Editorial Breadcrumbs bar (`Home / Category / Product Name` + `Back to Category`)
+ *  - Dedicated 2-column Hero Vitrine Grid (`.jl-sp-hero-grid` -> `.jl-sp-gallery-col` + `.summary`)
+ *  - Signature Atelier Piece Bar beneath the product gallery inside the sticky left column
+ *  - Quick Atelier Attributes Strip directly above Add to Cart CTA
  *  - Stock Availability & On-Sale Discount Badges
- *  - Trust & Service Highlights Strip beneath Buy Box CTA
+ *  - Refined Client Assurances Footer Strip beneath Buy Box
  *  - Interactive Fullscreen Media Lightbox Markup
  *  - Mobile Sticky Purchase Bar (shown after scrolling past main Buy Box)
  */
@@ -21,14 +22,78 @@ function jl_configure_single_product_layout_hooks() {
     if (!function_exists('is_product') || !is_product()) {
         return;
     }
-    // Remove duplicate default WooCommerce breadcrumb on single product pages
+    // Remove duplicate default WooCommerce breadcrumb & floating sale flash on single product pages
     remove_action('woocommerce_before_main_content', 'woocommerce_breadcrumb', 20);
+    remove_action('woocommerce_before_single_product_summary', 'woocommerce_show_product_sale_flash', 10);
 }
 
-// 0. Wrap ONLY Gallery + Summary inside a dedicated 2-column hero row so sticky gallery cannot overlap Details Tabs or Related Products
+// 0. Wrap Gallery + Summary inside a dedicated 2-column hero row so sticky vitrine never overlaps Details Tabs
 add_action('woocommerce_before_single_product_summary', 'jl_open_single_product_hero_grid', 1);
 function jl_open_single_product_hero_grid() {
     echo '<div class="jl-sp-hero-grid">';
+}
+
+add_action('woocommerce_before_single_product_summary', 'jl_open_single_product_gallery_col', 5);
+function jl_open_single_product_gallery_col() {
+    echo '<div class="jl-sp-gallery-col">';
+}
+
+add_action('woocommerce_before_single_product_summary', 'jl_render_gallery_atelier_bar_and_close', 25);
+function jl_render_gallery_atelier_bar_and_close() {
+    global $product;
+    if ($product instanceof WC_Product) {
+        $proba    = function_exists('jl_get_product_proba') ? jl_get_product_proba($product) : '';
+        $weight   = $product->has_weight() ? trim((string) $product->get_weight()) . ' g' : '';
+        $material = trim((string) $product->get_attribute('Material'));
+        if ($material !== '' && function_exists('jl_translate_attr_value')) {
+            $material = jl_translate_attr_value($material);
+        }
+        $hallmark_val = $proba !== '' ? $proba . ' Certified' : 'Assay Verified';
+        $metal_val    = $material !== '' ? $material : 'Fine Gold';
+        ?>
+        <div class="jl-sp-vitrine-bar" aria-label="Atelier Verification Summary">
+            <div class="jl-sp-vitrine-item">
+                <span class="jl-sp-vitrine-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+                </span>
+                <div>
+                    <small>Hallmark</small>
+                    <strong><?php echo esc_html($hallmark_val); ?></strong>
+                </div>
+            </div>
+            <?php if ($weight !== '') : ?>
+                <div class="jl-sp-vitrine-item">
+                    <span class="jl-sp-vitrine-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4l2.5 2.5"/></svg>
+                    </span>
+                    <div>
+                        <small>Net Weight</small>
+                        <strong><?php echo esc_html($weight); ?></strong>
+                    </div>
+                </div>
+            <?php endif; ?>
+            <div class="jl-sp-vitrine-item">
+                <span class="jl-sp-vitrine-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12l4 6-10 13L2 9Z"/><path d="M11 3 8 9l4 13 4-13-3-6"/><path d="M2 9h20"/></svg>
+                </span>
+                <div>
+                    <small>Metal</small>
+                    <strong><?php echo esc_html($metal_val); ?></strong>
+                </div>
+            </div>
+            <div class="jl-sp-vitrine-item">
+                <span class="jl-sp-vitrine-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
+                </span>
+                <div>
+                    <small>Presentation</small>
+                    <strong>Velvet Box</strong>
+                </div>
+            </div>
+        </div>
+        <?php
+    }
+    echo '</div><!-- /.jl-sp-gallery-col -->';
 }
 
 add_action('woocommerce_after_single_product_summary', 'jl_close_single_product_hero_grid', 1);
@@ -40,7 +105,7 @@ add_filter('woocommerce_product_related_products_heading', function () {
     return 'You May Also Admire';
 });
 
-// 1. Minimal Breadcrumbs (`Home / Category / Product Name`)
+// 1. Editorial Breadcrumbs Bar (`Home / Category / Product Name` + `Back to Category`)
 add_action('woocommerce_before_single_product', 'jl_render_single_product_breadcrumbs', 5);
 function jl_render_single_product_breadcrumbs() {
     global $post;
@@ -55,16 +120,24 @@ function jl_render_single_product_breadcrumbs() {
     $terms    = wc_get_product_terms($product->get_id(), 'product_cat', ['orderby' => 'parent', 'order' => 'DESC']);
     $cat_term = !empty($terms) && $terms[0] instanceof WP_Term ? $terms[0] : null;
     $cat_link = $cat_term ? get_term_link($cat_term) : '';
+    $back_url = ($cat_term && !is_wp_error($cat_link)) ? $cat_link : home_url('/');
+    $back_lbl = $cat_term ? sprintf('Back to %s', $cat_term->name) : 'Back to Collection';
     ?>
-    <nav class="jl-sp-breadcrumbs" aria-label="Breadcrumb">
-        <a href="<?php echo esc_url(home_url('/')); ?>">Home</a>
-        <span class="jl-sp-bc-sep" aria-hidden="true">/</span>
-        <?php if ($cat_term && !is_wp_error($cat_link)) : ?>
-            <a href="<?php echo esc_url($cat_link); ?>"><?php echo esc_html($cat_term->name); ?></a>
-            <span class="jl-sp-bc-sep" aria-hidden="true">/</span>
-        <?php endif; ?>
-        <span class="jl-sp-bc-current" aria-current="page"><?php echo esc_html($product->get_name()); ?></span>
-    </nav>
+    <div class="jl-sp-top-nav">
+        <nav class="jl-sp-breadcrumbs" aria-label="Breadcrumb">
+            <a href="<?php echo esc_url(home_url('/')); ?>">Home</a>
+            <span class="jl-sp-bc-sep" aria-hidden="true">›</span>
+            <?php if ($cat_term && !is_wp_error($cat_link)) : ?>
+                <a href="<?php echo esc_url($cat_link); ?>"><?php echo esc_html($cat_term->name); ?></a>
+                <span class="jl-sp-bc-sep" aria-hidden="true">›</span>
+            <?php endif; ?>
+            <span class="jl-sp-bc-current" aria-current="page"><?php echo esc_html($product->get_name()); ?></span>
+        </nav>
+        <a href="<?php echo esc_url($back_url); ?>" class="jl-sp-back-link">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+            <span><?php echo esc_html($back_lbl); ?></span>
+        </a>
+    </div>
     <?php
 }
 
@@ -109,21 +182,70 @@ function jl_render_single_stock_and_sale_badges() {
     echo '</div>';
 }
 
+// 2.5 Quick Atelier Specs Strip directly above Add to Cart CTA
+add_action('woocommerce_before_add_to_cart_form', 'jl_render_buybox_quick_facts', 10);
+function jl_render_buybox_quick_facts() {
+    global $product;
+    if (!$product instanceof WC_Product) {
+        return;
+    }
+
+    $proba    = function_exists('jl_get_product_proba') ? jl_get_product_proba($product) : '';
+    $weight   = $product->has_weight() ? trim((string) $product->get_weight()) . ' g' : '';
+    $material = trim((string) $product->get_attribute('Material'));
+    $stone    = trim((string) $product->get_attribute('Tosh'));
+
+    if ($material !== '' && function_exists('jl_translate_attr_value')) {
+        $material = jl_translate_attr_value($material);
+    }
+    if ($stone !== '' && function_exists('jl_translate_attr_value')) {
+        $stone = jl_translate_attr_value($stone);
+    }
+
+    $facts = [];
+    if ($material !== '') {
+        $facts[] = ['label' => 'Metal', 'value' => $material];
+    }
+    if ($proba !== '') {
+        $facts[] = ['label' => 'Purity', 'value' => $proba . ' Gold'];
+    }
+    if ($weight !== '') {
+        $facts[] = ['label' => 'Weight', 'value' => $weight];
+    }
+    if ($stone !== '') {
+        $facts[] = ['label' => 'Stone', 'value' => $stone];
+    }
+
+    if (empty($facts)) {
+        return;
+    }
+    ?>
+    <div class="jl-sp-quick-facts" aria-label="Piece At-a-Glance Specifications">
+        <?php foreach (array_slice($facts, 0, 4) as $fact) : ?>
+            <div class="jl-sp-quick-fact">
+                <span class="jl-sp-qf-label"><?php echo esc_html($fact['label']); ?></span>
+                <strong class="jl-sp-qf-val"><?php echo esc_html($fact['value']); ?></strong>
+            </div>
+        <?php endforeach; ?>
+    </div>
+    <?php
+}
+
 // 3. Minimal Trust & Service Highlights Strip beneath Buy Box CTA
 add_action('woocommerce_single_product_summary', 'jl_render_buybox_trust_strip', 25);
 function jl_render_buybox_trust_strip() {
     ?>
     <div class="jl-buybox-trust-strip" aria-label="Client Assurances">
         <div class="jl-buybox-trust-item">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
             <span>Authentic 585/750</span>
         </div>
         <div class="jl-buybox-trust-item">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
             <span>Secure Payment</span>
         </div>
         <div class="jl-buybox-trust-item">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
             <span>Fast Delivery · 14d Returns</span>
         </div>
     </div>
@@ -148,7 +270,10 @@ function jl_render_single_product_lightbox_and_sticky_bar() {
         <button type="button" class="jl-sp-lb-nav jl-sp-lb-prev" id="jlSpLbPrev" aria-label="Previous image">‹</button>
         <div class="jl-sp-lb-stage">
             <img src="" alt="<?php echo esc_attr($product->get_name()); ?>" id="jlSpLbImg">
-            <div class="jl-sp-lb-counter" id="jlSpLbCounter"></div>
+            <div class="jl-sp-lb-meta">
+                <span class="jl-sp-lb-title"><?php echo esc_html($product->get_name()); ?></span>
+                <span class="jl-sp-lb-counter" id="jlSpLbCounter"></span>
+            </div>
         </div>
         <button type="button" class="jl-sp-lb-nav jl-sp-lb-next" id="jlSpLbNext" aria-label="Next image">›</button>
     </div>

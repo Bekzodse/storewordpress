@@ -441,6 +441,10 @@ function jl_format_product_dto($row) {
         'permalink'           => get_permalink($pid),
         'sort_order'          => (int) $row['sort_order'],
         'updated_at'          => $row['updated_at'],
+        'rotation360Url'      => (string) ($row['rotation360_url'] ?? get_post_meta($pid, '_jl_rotation360_url', true)),
+        'rotation360Status'   => (string) (($row['rotation360_status'] ?? '') ?: (get_post_meta($pid, '_jl_rotation360_status', true) ?: 'IDLE')),
+        'rotation360Error'    => (($row['rotation360_error'] ?? '') !== '') ? (string) $row['rotation360_error'] : null,
+        'rotation360Enabled'  => isset($row['rotation360_enabled']) ? (bool) ((int) $row['rotation360_enabled']) : (get_post_meta($pid, '_jl_rotation360_enabled', true) !== '0'),
     ];
 }
 
@@ -554,6 +558,8 @@ function jl_save_product_record($input, $product_id = 0) {
     }
     $product->set_attributes($attributes);
 
+    $prev_img_id = $product_id > 0 ? (int) get_post_thumbnail_id($product_id) : 0;
+
     if (!empty($input['remove_primary_image'])) {
         $product->set_image_id('');
     } elseif (!empty($input['image_attachment_id'])) {
@@ -595,6 +601,13 @@ function jl_save_product_record($input, $product_id = 0) {
         'desc_ru'        => $desc_ru,
         'sort_order'     => isset($input['sort_order']) ? (int) $input['sort_order'] : 500,
     ]);
+
+    $new_img_id      = (int) get_post_thumbnail_id($saved_id);
+    $auto_gen_360    = !isset($input['auto_generate_360']) || !empty($input['auto_generate_360']);
+    $image_changed   = ($product_id === 0 && $new_img_id > 0) || ($new_img_id > 0 && $new_img_id !== $prev_img_id);
+    if ($auto_gen_360 && $image_changed && class_exists('\Aurum\Core\Media\Rotation360Service')) {
+        \Aurum\Core\Media\Rotation360Service::instance()->queue_product($saved_id, true, false);
+    }
 
     $row = jl_get_product_meta_row($saved_id);
     if (class_exists('\Aurum\Core\Logging\Logger')) {
@@ -1255,8 +1268,17 @@ function jl_create_inquiry_record($input) {
     if ($phone === '' && $email === '') {
         $errors['phone'] = 'Please provide a phone number or email address.';
     }
-    if ($phone !== '' && !preg_match('/^[0-9+\-\s()]{7,25}$/', $phone)) {
-        $errors['phone'] = 'Please enter a valid phone number.';
+    if ($phone !== '') {
+        if (class_exists('\Aurum\Core\Auth\PhoneNormalizer')) {
+            $p_norm = \Aurum\Core\Auth\PhoneNormalizer::normalize($phone);
+            if (!$p_norm['valid']) {
+                $errors['phone'] = $p_norm['error'];
+            } elseif (!$p_norm['empty']) {
+                $phone = $p_norm['display'];
+            }
+        } elseif (!preg_match('/^\+?[\d\s\-()]{7,25}$/', $phone)) {
+            $errors['phone'] = 'Please enter a valid phone number.';
+        }
     }
     if (!empty($input['email']) && !is_email($email)) {
         $errors['email'] = 'Please enter a valid email address.';
@@ -1324,8 +1346,12 @@ function jl_create_inquiry_record($input) {
     $row = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$table} WHERE id = %d", $id), ARRAY_A);
 
     // Optional Telegram alert for new customer inquiries
-    $tg_token   = get_option('jl_tg_token', '');
-    $tg_chat_id = get_option('jl_tg_chat_id', '');
+    $tg_token   = class_exists('\Aurum\Core\Security\SecurityGuard')
+        ? \Aurum\Core\Security\SecurityGuard::get_secret('AURUM_TG_TOKEN', 'jl_tg_token', '')
+        : get_option('jl_tg_token', '');
+    $tg_chat_id = class_exists('\Aurum\Core\Security\SecurityGuard')
+        ? \Aurum\Core\Security\SecurityGuard::get_secret('AURUM_TG_CHAT_ID', 'jl_tg_chat_id', '')
+        : get_option('jl_tg_chat_id', '');
     if (!empty($tg_token) && !empty($tg_chat_id)) {
         $tg_msg  = "📩 *New AURUM " . strtoupper($form_type) . " Request #{$id}*\n";
         $tg_msg .= "👤 {$full_name}\n";

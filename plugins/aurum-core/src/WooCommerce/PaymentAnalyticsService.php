@@ -685,6 +685,14 @@ final class PaymentAnalyticsService {
     /**
      * Export filtered WooCommerce payment report as UTF-8 BOM CSV.
      */
+    private static function safe_csv_cell($val): string {
+        $s = (string) ($val ?? '');
+        if ($s !== '' && (preg_match('/^[=\t\r@]/', $s) || (preg_match('/^[+\-]/', $s) && !preg_match('/^\+?\d+(?:\s+\d+)*$/', $s) && !is_numeric($s)))) {
+            return "'" . $s;
+        }
+        return $s;
+    }
+
     public function build_csv_report(array $filters = []): string {
         $txs = $this->query_payments(array_merge($filters, ['page' => 1, 'per_page' => 5000]));
         $fp  = fopen('php://temp', 'r+');
@@ -693,11 +701,11 @@ final class PaymentAnalyticsService {
         foreach ($txs['items'] as $r) {
             fputcsv($fp, [
                 $r['order_id'],
-                $r['transaction_ref'],
-                $r['customer_name'],
-                $r['customer_phone'],
-                $r['customer_email'],
-                $r['provider_title'],
+                self::safe_csv_cell($r['transaction_ref']),
+                self::safe_csv_cell($r['customer_name']),
+                self::safe_csv_cell($r['customer_phone']),
+                self::safe_csv_cell($r['customer_email']),
+                self::safe_csv_cell($r['provider_title']),
                 $r['amount_uzs'],
                 $r['refunded_uzs'],
                 $r['net_revenue_uzs'],

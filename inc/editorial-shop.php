@@ -608,7 +608,7 @@ function jl_render_editorial_showcase_bottom() {
                 </div>
 
                 <div class="jl-stores-actions">
-                    <a href="<?php echo esc_url(home_url('/contact')); ?>" class="jl-stores-btn">
+                    <a href="<?php echo esc_url(home_url('/contact/')); ?>" class="jl-stores-btn">
                         <span><?php echo esc_html(jl_t('stores_btn')); ?></span>
                         <span aria-hidden="true">→</span>
                     </a>

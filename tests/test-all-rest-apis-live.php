@@ -80,15 +80,30 @@ $fw->save_settings(array_merge($orig_cfg, ['whitelist_ips' => trim(($orig_cfg['w
 
 echo "=== AURUM Live HTTP REST API Exhaustive Verification ===\n\n";
 
-// 1. Authenticate as Admin9655 over live HTTP and grab real wp_rest nonce
+// 1. Authenticate as ephemeral administrator over live HTTP and grab real wp_rest nonce
+foreach (['limit_login_retries', 'limit_login_lockouts', 'limit_login_retries_valid'] as $llar_opt) {
+    $llar_val = get_option($llar_opt, []);
+    if (is_array($llar_val)) {
+        unset($llar_val['::1'], $llar_val['127.0.0.1'], $llar_val['']);
+        update_option($llar_opt, $llar_val);
+    }
+}
+$live_adm_login = 'aurum_live_adm_' . time();
+$live_adm_pass  = 'AurumLiveAdm#' . time() . '!';
+$live_adm_uid   = wp_insert_user([
+    'user_login' => $live_adm_login,
+    'user_email' => $live_adm_login . '@example.com',
+    'user_pass'  => $live_adm_pass,
+    'role'       => 'administrator',
+]);
 $jar = '/tmp/aurum_live_api_' . time() . '.cookies';
 $ch  = curl_init('http://localhost:8080/wp-login.php');
 curl_setopt_array($ch, [
     CURLOPT_RETURNTRANSFER => true,
     CURLOPT_POST           => true,
     CURLOPT_POSTFIELDS     => http_build_query([
-        'log'         => 'Admin9655',
-        'pwd'         => 'Admin5596',
+        'log'         => $live_adm_login,
+        'pwd'         => $live_adm_pass,
         'wp-submit'   => 'Log In',
         'redirect_to' => 'http://localhost:8080/',
         'testcookie'  => '1',
@@ -239,7 +254,11 @@ api_assert($sb_post['code'] === 201 && $sb_del['code'] === 200, "POST & DELETE /
 $wh_bad = live_call('POST', '/webhooks/payment', ['json' => ['order_id' => 1, 'event' => 'payment.succeeded', 'amount_uzs' => 1000]]);
 api_assert($wh_bad['code'] === 403, "POST /webhooks/payment (unsigned) => 403 Forbidden");
 
-// Restore firewall settings & clean cookies
+// Restore firewall settings & clean temp admin + cookies
+if (!is_wp_error($live_adm_uid) && (int) $live_adm_uid > 0) {
+    require_once ABSPATH . 'wp-admin/includes/user.php';
+    wp_delete_user((int) $live_adm_uid);
+}
 $fw->save_settings($orig_cfg);
 @unlink($jar);
 

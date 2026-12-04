@@ -12,7 +12,7 @@ if (!defined('ABSPATH')) {
 }
 
 final class Migrator {
-    public const SCHEMA_VERSION = '3.3.0';
+    public const SCHEMA_VERSION = '3.4.0';
 
     private static ?self $instance = null;
 
@@ -79,6 +79,7 @@ final class Migrator {
 
         if (!empty($executed) || get_option('jl_db_schema_version') !== self::SCHEMA_VERSION) {
             $this->ensure_clients_tracking_columns();
+            $this->ensure_product_360_columns();
             update_option('jl_db_schema_version', self::SCHEMA_VERSION);
         }
 
@@ -115,6 +116,43 @@ final class Migrator {
             'welcome_discount_status'   => "varchar(32) NOT NULL DEFAULT 'none'",
             'welcome_discount_order_id' => "bigint(20) unsigned NOT NULL DEFAULT 0",
             'welcome_discount_used_at'  => "datetime NULL",
+        ];
+
+        foreach ($wanted as $col => $ddl) {
+            if (!isset($existing_cols[$col])) {
+                $wpdb->query("ALTER TABLE {$table} ADD COLUMN {$col} {$ddl}");
+            }
+        }
+    }
+
+    /**
+     * Non-destructively ensure 360° product rotation columns exist on wp_jl_product_meta
+     * (compatible with both MySQL/MariaDB and SQLite).
+     */
+    public function ensure_product_360_columns(): void {
+        global $wpdb;
+        $table = $this->table('product_meta');
+
+        $existing_cols = [];
+        $rows = $wpdb->get_results("SHOW COLUMNS FROM {$table}", ARRAY_A);
+        if (is_array($rows)) {
+            foreach ($rows as $row) {
+                $col = $row['Field'] ?? ($row['name'] ?? '');
+                if ($col !== '') {
+                    $existing_cols[strtolower((string) $col)] = true;
+                }
+            }
+        }
+        if (empty($existing_cols)) {
+            return;
+        }
+
+        $wanted = [
+            'rotation360_url'        => "varchar(500) NOT NULL DEFAULT ''",
+            'rotation360_status'     => "varchar(24) NOT NULL DEFAULT 'IDLE'",
+            'rotation360_error'      => "text NULL",
+            'rotation360_enabled'    => "tinyint(1) NOT NULL DEFAULT 1",
+            'rotation360_updated_at' => "datetime NULL",
         ];
 
         foreach ($wanted as $col => $ddl) {

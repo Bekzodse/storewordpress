@@ -36,6 +36,10 @@ final class ApiResponder {
         'stripe_secret_key',
         'stripe_webhook_secret',
         'payment_credentials',
+        'client_secret',
+        'google_sub',
+        'rotation360_api_key',
+        'password_hash',
     ];
 
     public static function ok($data, int $status = 200, array $meta = []): WP_REST_Response {
@@ -79,6 +83,9 @@ final class ApiResponder {
     public static function error(string $code, string $message, int $status = 400, ?array $fields = null): WP_REST_Response {
         if ($status >= 500) {
             Logger::error('rest_server_error', $message, ['code' => $code, 'status' => $status]);
+            if (!defined('WP_DEBUG') || !WP_DEBUG) {
+                $message = 'An internal server error occurred. Please try again shortly.';
+            }
         }
         $payload = [
             'success' => false,

@@ -340,14 +340,21 @@ final class UserOrderService {
         }
         if ($email === '' || !is_email($email)) {
             $errors['email'] = 'A valid email address is required.';
-        } elseif (email_exists($email)) {
+        } elseif (\Aurum\Core\Auth\GoogleOAuthService::instance()->find_user_by_email_ci($email)) {
             return new WP_Error('duplicate_email', 'Email address is already registered.', ['status' => 409]);
         }
-        if ($password === '' || strlen($password) < 8) {
-            $errors['password'] = 'Password must be at least 8 characters.';
+        $pw_err = \Aurum\Core\Auth\GoogleOAuthService::validate_strong_password($password, $email, $first, $last);
+        if ($pw_err !== null) {
+            $errors['password'] = $pw_err;
+        }
+        $phone_norm = \Aurum\Core\Auth\PhoneNormalizer::normalize((string) ($input['phone'] ?? ''));
+        if (!$phone_norm['valid']) {
+            $errors['phone'] = $phone_norm['error'];
+        } elseif (!$phone_norm['empty'] && \Aurum\Core\Auth\PhoneNormalizer::find_user_by_phone($phone_norm['e164'])) {
+            return new WP_Error('duplicate_phone', 'Phone number is already registered.', ['status' => 409]);
         }
         if (!empty($errors)) {
-            return new WP_Error('validation_failed', 'User validation failed.', ['status' => 422, 'errors' => $errors]);
+            return new WP_Error('validation_failed', reset($errors), ['status' => 422, 'errors' => $errors]);
         }
 
         $allowed_roles = array_keys(wp_roles()->roles);
@@ -373,8 +380,8 @@ final class UserOrderService {
         }
 
         update_user_meta($uid, '_jl_account_status', 'active');
-        if (!empty($input['phone'])) {
-            update_user_meta($uid, 'billing_phone', sanitize_text_field((string) $input['phone']));
+        if (!$phone_norm['empty']) {
+            \Aurum\Core\Auth\PhoneNormalizer::sync_user_phone((int) $uid, $phone_norm['e164']);
         }
         if (!empty($input['city'])) {
             update_user_meta($uid, 'billing_city', sanitize_text_field((string) $input['city']));
@@ -399,12 +406,12 @@ final class UserOrderService {
 
         $update_args = ['ID' => $user_id];
         if (isset($input['email'])) {
-            $email = sanitize_email((string) $input['email']);
+            $email = \Aurum\Core\Auth\GoogleOAuthService::normalize_email((string) $input['email']);
             if (!is_email($email)) {
                 return new WP_Error('validation_failed', 'Invalid email address.', ['status' => 422]);
             }
-            $owner = email_exists($email);
-            if ($owner && (int) $owner !== $user_id) {
+            $owner = \Aurum\Core\Auth\GoogleOAuthService::instance()->find_user_by_email_ci($email);
+            if ($owner instanceof WP_User && (int) $owner->ID !== $user_id) {
                 return new WP_Error('duplicate_email', 'Email already belongs to another account.', ['status' => 409]);
             }
             $update_args['user_email'] = $email;
@@ -419,10 +426,20 @@ final class UserOrderService {
             $update_args['last_name'] = sanitize_text_field((string) $input['last_name']);
         }
         if (!empty($input['password'])) {
-            if (strlen((string) $input['password']) < 8) {
-                return new WP_Error('validation_failed', 'New password must be at least 8 characters.', ['status' => 422]);
+            $pw_err = \Aurum\Core\Auth\GoogleOAuthService::validate_strong_password((string) $input['password'], $u->user_email);
+            if ($pw_err !== null) {
+                return new WP_Error('validation_failed', $pw_err, ['status' => 422]);
             }
             $update_args['user_pass'] = (string) $input['password'];
+        }
+        if (isset($input['phone'])) {
+            $p_norm = \Aurum\Core\Auth\PhoneNormalizer::normalize((string) $input['phone']);
+            if (!$p_norm['valid']) {
+                return new WP_Error('validation_failed', $p_norm['error'], ['status' => 422]);
+            }
+            if (!$p_norm['empty'] && \Aurum\Core\Auth\PhoneNormalizer::find_user_by_phone($p_norm['e164'], $user_id)) {
+                return new WP_Error('duplicate_phone', 'Phone number already belongs to another account.', ['status' => 409]);
+            }
         }
 
         $res = wp_update_user($update_args);
@@ -431,7 +448,7 @@ final class UserOrderService {
         }
 
         if (isset($input['phone'])) {
-            update_user_meta($user_id, 'billing_phone', sanitize_text_field((string) $input['phone']));
+            \Aurum\Core\Auth\PhoneNormalizer::sync_user_phone($user_id, (string) $input['phone']);
         }
         if (isset($input['city'])) {
             update_user_meta($user_id, 'billing_city', sanitize_text_field((string) $input['city']));
@@ -483,6 +500,57 @@ final class UserOrderService {
     /* ========================================================================
      * 2. WOOCOMMERCE ORDER MANAGEMENT (NO PERMANENT DELETION OF ORDER HISTORY)
      * ======================================================================== */
+
+    public function list_customer_orders(int $user_id, int $page = 1, int $per_page = 20) {
+        if ($user_id <= 0) {
+            return new WP_Error('rest_not_logged_in', 'Authentication required.', ['status' => 401]);
+        }
+        if (!function_exists('wc_get_orders')) {
+            return ['items' => [], 'total' => 0, 'page' => 1, 'per_page' => $per_page, 'total_pages' => 1];
+        }
+        $page     = max(1, $page);
+        $per_page = min(50, max(1, $per_page));
+        $res      = wc_get_orders([
+            'customer_id' => $user_id,
+            'limit'       => $per_page,
+            'page'        => $page,
+            'paginate'    => true,
+            'orderby'     => 'date',
+            'order'       => 'DESC',
+        ]);
+        $items = [];
+        foreach ((array) ($res->orders ?? []) as $o) {
+            if ($o instanceof WC_Order) {
+                $items[] = PaymentAnalyticsService::order_to_payment_dto($o);
+            }
+        }
+        return [
+            'items'       => $items,
+            'total'       => (int) ($res->total ?? count($items)),
+            'page'        => $page,
+            'per_page'    => $per_page,
+            'total_pages' => max(1, (int) ($res->max_num_pages ?? 1)),
+        ];
+    }
+
+    public function get_customer_order(int $user_id, int $order_id) {
+        if ($user_id <= 0) {
+            return new WP_Error('rest_not_logged_in', 'Authentication required.', ['status' => 401]);
+        }
+        $order = function_exists('wc_get_order') ? wc_get_order($order_id) : null;
+        if (!$order instanceof WC_Order) {
+            return new WP_Error('not_found', 'Order not found.', ['status' => 404]);
+        }
+        if ((int) $order->get_user_id() !== $user_id && !SecurityGuard::can('aurum_manage_orders')) {
+            Logger::security('idor_order_blocked', sprintf('Blocked user #%d accessing order #%d.', $user_id, $order_id), [
+                'actor'    => $user_id,
+                'owner'    => (int) $order->get_user_id(),
+                'order_id' => $order_id,
+            ], 'order', $order_id);
+            return new WP_Error('rest_forbidden', 'You do not have permission to view this order.', ['status' => 403]);
+        }
+        return PaymentAnalyticsService::instance()->get_payment_details($order_id);
+    }
 
     public function list_orders(array $args = []): array {
         $svc = PaymentAnalyticsService::instance();

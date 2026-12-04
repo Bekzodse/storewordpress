@@ -154,8 +154,8 @@ function jl_render_account_portal_hero() {
 // Login Card Intro + Continue with Google Button
 add_action('woocommerce_login_form_start', 'jl_render_login_card_intro', 5);
 function jl_render_login_card_intro() {
-    echo '<p class="jl-auth-card-desc">Sign in with Google or your registered email address and password.</p>';
-    jl_render_google_auth_button('login', 'or sign in with email');
+    echo '<p class="jl-auth-card-desc">Sign in with Google or your registered email address, phone number, and password.</p>';
+    jl_render_google_auth_button('login', 'or sign in with email or phone');
 }
 
 // Login Card Privileges Strip
@@ -231,9 +231,20 @@ function jl_render_register_identity_fields() {
 add_action('woocommerce_register_form', 'jl_render_register_confirm_password_field', 5);
 function jl_render_register_confirm_password_field() {
     ?>
+    <p class="woocommerce-form-row woocommerce-form-row--wide form-row form-row-wide jl-field-group">
+        <label for="reg_billing_phone">Phone Number <span class="optional">(optional — enables phone sign-in)</span></label>
+        <input type="tel" class="woocommerce-Input woocommerce-Input--text input-text" name="billing_phone" id="reg_billing_phone" autocomplete="tel" placeholder="+998 90 123 45 67" value="<?php echo isset($_POST['billing_phone']) ? esc_attr(sanitize_text_field(wp_unslash($_POST['billing_phone']))) : ''; ?>" />
+        <span class="jl-field-error" role="alert" aria-live="polite"></span>
+    </p>
     <div class="jl-pw-strength" id="jlRegPwStrength" aria-live="polite">
         <div class="jl-pw-strength__bars"><span></span><span></span><span></span><span></span></div>
-        <span class="jl-pw-strength__text">Use at least 8 characters with letters and numbers</span>
+        <span class="jl-pw-strength__text">Use at least 8 characters with uppercase, lowercase, and numbers</span>
+        <ul class="jl-pw-reqs" aria-label="Password requirements">
+            <li data-req="len">At least 8 characters</li>
+            <li data-req="upper">One uppercase (A-Z)</li>
+            <li data-req="lower">One lowercase (a-z)</li>
+            <li data-req="num">One number (0-9)</li>
+        </ul>
     </div>
     <p class="woocommerce-form-row woocommerce-form-row--wide form-row form-row-wide jl-field-group">
         <label for="reg_confirm_password">Confirm Password&nbsp;<span class="required" aria-hidden="true">*</span></label>
@@ -306,6 +317,7 @@ function jl_render_logged_in_client_summary() {
                 <?php endif; ?>
             </p>
         </div>
+        <a href="<?php echo esc_url(wp_logout_url(home_url('/my-account/'))); ?>" class="jl-myacc-logout-btn jl-logout-trigger">Sign Out</a>
     </div>
 
     <?php if (!empty($discount['has_coupon'])) : ?>
@@ -389,9 +401,18 @@ function jl_validate_client_registration_fields($errors, $username, $email) {
         $errors->add('last_name_error', __('Please enter your last name (at least 2 characters).', 'jewelry-luxury'));
     }
     if ($phone !== '') {
-        $digits = preg_replace('/\D+/', '', $phone);
-        if (strlen($digits) < 7 || strlen($digits) > 15) {
-            $errors->add('billing_phone_error', __('Please enter a valid phone number (e.g. +998 90 123 45 67).', 'jewelry-luxury'));
+        if (class_exists('\Aurum\Core\Auth\PhoneNormalizer')) {
+            $p_norm = \Aurum\Core\Auth\PhoneNormalizer::normalize($phone);
+            if (!$p_norm['valid']) {
+                $errors->add('billing_phone_error', __($p_norm['error'], 'jewelry-luxury'));
+            } elseif (!$p_norm['empty'] && \Aurum\Core\Auth\PhoneNormalizer::find_user_by_phone($p_norm['e164'])) {
+                $errors->add('billing_phone_duplicate', __('An account with this phone number already exists. Please sign in instead.', 'jewelry-luxury'));
+            }
+        } else {
+            $digits = preg_replace('/\D+/', '', $phone);
+            if (strlen($digits) < 7 || strlen($digits) > 15) {
+                $errors->add('billing_phone_error', __('Please enter a valid phone number (e.g. +998 90 123 45 67).', 'jewelry-luxury'));
+            }
         }
     }
     if (class_exists('\Aurum\Core\Auth\GoogleOAuthService')) {
@@ -450,8 +471,12 @@ function jl_save_client_registration_fields($customer_id, $new_customer_data = [
     }
 
     if ($phone !== '') {
-        update_user_meta($customer_id, 'billing_phone', $phone);
-        update_user_meta($customer_id, '_jl_phone', $phone);
+        if (class_exists('\Aurum\Core\Auth\PhoneNormalizer')) {
+            $phone = \Aurum\Core\Auth\PhoneNormalizer::sync_user_phone($customer_id, $phone);
+        } else {
+            update_user_meta($customer_id, 'billing_phone', $phone);
+            update_user_meta($customer_id, '_jl_phone', $phone);
+        }
     }
     if ($email !== '') {
         update_user_meta($customer_id, 'billing_email', $email);
@@ -526,12 +551,22 @@ function jl_render_edit_account_phone_field() {
 
 add_action('woocommerce_save_account_details_errors', 'jl_validate_edit_account_phone_field', 10, 1);
 function jl_validate_edit_account_phone_field($errors) {
+    $uid = get_current_user_id();
     if (isset($_POST['billing_phone'])) {
         $phone = trim(sanitize_text_field(wp_unslash($_POST['billing_phone'])));
         if ($phone !== '') {
-            $digits = preg_replace('/\D+/', '', $phone);
-            if (strlen($digits) < 7 || strlen($digits) > 15) {
-                $errors->add('billing_phone_error', __('Please enter a valid phone number.', 'jewelry-luxury'));
+            if (class_exists('\Aurum\Core\Auth\PhoneNormalizer')) {
+                $p_norm = \Aurum\Core\Auth\PhoneNormalizer::normalize($phone);
+                if (!$p_norm['valid']) {
+                    $errors->add('billing_phone_error', __($p_norm['error'], 'jewelry-luxury'));
+                } elseif (!$p_norm['empty'] && \Aurum\Core\Auth\PhoneNormalizer::find_user_by_phone($p_norm['e164'], $uid)) {
+                    $errors->add('billing_phone_duplicate', __('This phone number is already linked to another account.', 'jewelry-luxury'));
+                }
+            } else {
+                $digits = preg_replace('/\D+/', '', $phone);
+                if (strlen($digits) < 7 || strlen($digits) > 15) {
+                    $errors->add('billing_phone_error', __('Please enter a valid phone number.', 'jewelry-luxury'));
+                }
             }
         }
     }
@@ -555,8 +590,12 @@ function jl_save_edit_account_phone_field($user_id) {
     }
     if (isset($_POST['billing_phone'])) {
         $phone = trim(sanitize_text_field(wp_unslash($_POST['billing_phone'])));
-        update_user_meta($user_id, 'billing_phone', $phone);
-        update_user_meta($user_id, '_jl_phone', $phone);
+        if (class_exists('\Aurum\Core\Auth\PhoneNormalizer')) {
+            \Aurum\Core\Auth\PhoneNormalizer::sync_user_phone($user_id, $phone);
+        } else {
+            update_user_meta($user_id, 'billing_phone', $phone);
+            update_user_meta($user_id, '_jl_phone', $phone);
+        }
     }
     if (!empty($_POST['account_first_name'])) {
         $f = sanitize_text_field(wp_unslash($_POST['account_first_name']));
@@ -600,12 +639,12 @@ function jl_render_storefront_auth_modal() {
 
         <!-- Modal Login View -->
         <div class="jl-auth-modal__pane is-active" data-modal-pane="login">
-            <?php jl_render_google_auth_button('login', 'or sign in with email'); ?>
+            <?php jl_render_google_auth_button('login', 'or sign in with email or phone'); ?>
             <form class="jl-modal-auth-form" id="jlModalLoginForm" novalidate>
                 <div class="jl-modal-alert" role="alert" aria-live="polite"></div>
                 <div class="jl-field-group">
-                    <label for="jlModalLoginEmail">Email Address or Username <span class="required">*</span></label>
-                    <input type="text" id="jlModalLoginEmail" name="identifier" autocomplete="username" required placeholder="you@example.com">
+                    <label for="jlModalLoginEmail">Email, Phone Number, or Username <span class="required">*</span></label>
+                    <input type="text" id="jlModalLoginEmail" name="identifier" autocomplete="username" required placeholder="you@example.com or +998 90 123 45 67">
                     <span class="jl-field-error" role="alert"></span>
                 </div>
                 <div class="jl-field-group">
@@ -617,12 +656,32 @@ function jl_render_storefront_auth_modal() {
                 </div>
                 <div class="jl-modal-row-between">
                     <label class="jl-modal-check"><input type="checkbox" name="remember" value="1" checked> <span>Remember me</span></label>
-                    <a href="<?php echo esc_url($lost_url); ?>" class="jl-modal-link">Forgot password?</a>
+                    <a href="<?php echo esc_url($lost_url); ?>" class="jl-modal-link" data-open-forgot-pane="1">Forgot password?</a>
                 </div>
                 <button type="submit" class="jl-auth-submit-btn" data-default-label="Sign In">
                     <span class="jl-btn-text">Sign In</span>
                     <span class="jl-btn-spinner" aria-hidden="true"></span>
                 </button>
+            </form>
+        </div>
+
+        <!-- Modal Forgot Password View -->
+        <div class="jl-auth-modal__pane" data-modal-pane="forgot">
+            <form class="jl-modal-auth-form" id="jlModalForgotForm" novalidate>
+                <div class="jl-modal-alert" role="alert" aria-live="polite"></div>
+                <p class="jl-auth-card-desc">Enter your registered email address or phone number and we will send password reset instructions.</p>
+                <div class="jl-field-group">
+                    <label for="jlModalForgotId">Email Address or Phone Number <span class="required">*</span></label>
+                    <input type="text" id="jlModalForgotId" name="identifier" autocomplete="email" required placeholder="you@example.com or +998 90 123 45 67">
+                    <span class="jl-field-error" role="alert"></span>
+                </div>
+                <button type="submit" class="jl-auth-submit-btn" data-default-label="Send Reset Link">
+                    <span class="jl-btn-text">Send Reset Link</span>
+                    <span class="jl-btn-spinner" aria-hidden="true"></span>
+                </button>
+                <div style="text-align:center;margin-top:12px;">
+                    <button type="button" class="jl-modal-link" data-modal-tab="login" style="background:none;border:0;cursor:pointer;">← Back to Sign In</button>
+                </div>
             </form>
         </div>
 
@@ -649,6 +708,11 @@ function jl_render_storefront_auth_modal() {
                     <span class="jl-field-error" role="alert"></span>
                 </div>
                 <div class="jl-field-group">
+                    <label for="jlModalRegPhone">Phone Number <span class="optional">(optional — enables phone sign-in)</span></label>
+                    <input type="tel" id="jlModalRegPhone" name="billing_phone" autocomplete="tel" placeholder="+998 90 123 45 67">
+                    <span class="jl-field-error" role="alert"></span>
+                </div>
+                <div class="jl-field-group">
                     <label for="jlModalRegPass">Password <span class="required">*</span></label>
                     <span class="password-input">
                         <input type="password" id="jlModalRegPass" name="password" autocomplete="new-password" required minlength="8" placeholder="Minimum 8 characters">
@@ -657,7 +721,13 @@ function jl_render_storefront_auth_modal() {
                 </div>
                 <div class="jl-pw-strength" id="jlModalPwStrength" aria-live="polite">
                     <div class="jl-pw-strength__bars"><span></span><span></span><span></span><span></span></div>
-                    <span class="jl-pw-strength__text">Use at least 8 characters with letters and numbers</span>
+                    <span class="jl-pw-strength__text">Use at least 8 characters with uppercase, lowercase, and numbers</span>
+                    <ul class="jl-pw-reqs" aria-label="Password requirements">
+                        <li data-req="len">At least 8 characters</li>
+                        <li data-req="upper">One uppercase (A-Z)</li>
+                        <li data-req="lower">One lowercase (a-z)</li>
+                        <li data-req="num">One number (0-9)</li>
+                    </ul>
                 </div>
                 <div class="jl-field-group">
                     <label for="jlModalRegConfirm">Confirm Password <span class="required">*</span></label>
@@ -713,7 +783,8 @@ function jl_render_registration_success_modal() {
         .jl-reg-success-backdrop.is-open { opacity: 1; pointer-events: auto; }
         .jl-reg-success-modal {
             position: fixed; top: 50%; left: 50%; transform: translate(-50%, -46%) scale(0.96);
-            width: min(460px, calc(100vw - 32px)); background: #FFFFFF; border-radius: 22px;
+            width: min(460px, calc(100vw - 32px)); max-height: 90dvh; overflow-y: auto;
+            background: #FFFFFF; border-radius: 22px;
             border: 1px solid rgba(122, 22, 38, 0.14); border-top: 4px solid #7A1626;
             box-shadow: 0 28px 70px rgba(20, 6, 10, 0.34); padding: 34px 28px 28px;
             text-align: center; z-index: 100041; opacity: 0; pointer-events: none;
@@ -724,7 +795,7 @@ function jl_render_registration_success_modal() {
             opacity: 1; pointer-events: auto; transform: translate(-50%, -50%) scale(1);
         }
         .jl-reg-success__close {
-            position: absolute; top: 14px; right: 16px; width: 34px; height: 34px; border-radius: 999px;
+            position: absolute; top: 12px; right: 12px; width: 44px; height: 44px; min-width: 44px; min-height: 44px; border-radius: 999px;
             border: 1px solid #E2E8F0; background: #F8FAFC; color: #475569; font-size: 20px; line-height: 1;
             cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
         }
@@ -761,6 +832,7 @@ function jl_render_registration_success_modal() {
             font-weight: 700; color: #0F172A; letter-spacing: 0.06em; background: transparent; padding: 0;
         }
         .jl-reg-success__copy {
+            min-height: 44px; display: inline-flex; align-items: center; justify-content: center;
             padding: 8px 14px; border-radius: 10px; border: 1px solid #7A1626; background: #FFFFFF;
             color: #7A1626; font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap;
         }
@@ -774,6 +846,12 @@ function jl_render_registration_success_modal() {
         }
         .jl-reg-success__cta:hover {
             transform: translateY(-1px); box-shadow: 0 16px 30px rgba(122, 22, 38, 0.36); color: #FFFFFF !important;
+        }
+        @media (max-width: 460px) {
+            .jl-reg-success-modal { padding: 28px 18px 22px; }
+            .jl-reg-success__coupon { flex-direction: column; align-items: stretch; text-align: center; }
+            .jl-reg-success__coupon-meta { text-align: center; }
+            .jl-reg-success__copy { width: 100%; }
         }
     </style>
     <div class="jl-reg-success-backdrop<?php echo $auto_open ? ' is-open' : ''; ?>" id="jlRegSuccessBackdrop" aria-hidden="<?php echo $auto_open ? 'false' : 'true'; ?>"></div>
@@ -918,6 +996,12 @@ function jl_sync_client_record($user_id, array $overrides = []) {
         : trim((string) (get_user_meta($user_id, 'billing_phone', true) ?: get_user_meta($user_id, '_jl_phone', true)));
     $city  = trim((string) get_user_meta($user_id, 'billing_city', true));
     $addr  = trim((string) get_user_meta($user_id, 'billing_address_1', true));
+    if ($phone !== '' && class_exists('\Aurum\Core\Auth\PhoneNormalizer')) {
+        $p_norm = \Aurum\Core\Auth\PhoneNormalizer::normalize($phone);
+        if (!$p_norm['empty'] && $p_norm['valid']) {
+            $phone = $p_norm['display'];
+        }
+    }
     $roles = (array) $u->roles;
     $role  = !empty($roles) ? sanitize_key((string) reset($roles)) : 'customer';
     $acc   = (string) get_user_meta($user_id, '_jl_account_status', true);
@@ -1030,8 +1114,12 @@ add_action('user_register', function ($user_id) {
         update_user_meta($user_id, 'billing_last_name', $last);
     }
     if ($phone !== '') {
-        update_user_meta($user_id, 'billing_phone', $phone);
-        update_user_meta($user_id, '_jl_phone', $phone);
+        if (class_exists('\Aurum\Core\Auth\PhoneNormalizer')) {
+            $phone = \Aurum\Core\Auth\PhoneNormalizer::sync_user_phone((int) $user_id, $phone);
+        } else {
+            update_user_meta($user_id, 'billing_phone', $phone);
+            update_user_meta($user_id, '_jl_phone', $phone);
+        }
     }
     jl_sync_client_record((int) $user_id, [
         'first_name' => $first,

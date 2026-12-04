@@ -111,7 +111,7 @@ function jl_shortcode_buyback_form() {
                     <label>Gold Hallmark *</label>
                     <select name="proba" required>
                         <?php foreach ($rates as $r) : ?>
-                            <option value="<?php echo esc_attr($r['proba']); ?>"><?php echo esc_html($r['proba'] . ' — ' . jl_format_usd_amount((float) $r['price_per_gram_uzs']) . ' / g'); ?></option>
+                            <option value="<?php echo esc_attr($r['proba']); ?>" data-rate="<?php echo esc_attr((string) ((float) $r['price_per_gram_uzs'])); ?>"><?php echo esc_html($r['proba'] . ' — ' . jl_format_usd_amount((float) $r['price_per_gram_uzs']) . ' / g'); ?></option>
                         <?php endforeach; ?>
                     </select>
                 </div>

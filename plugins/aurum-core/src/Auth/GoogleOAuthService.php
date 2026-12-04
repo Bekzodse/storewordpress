@@ -55,6 +55,58 @@ final class GoogleOAuthService {
         add_filter('registration_errors', [$this, 'enforce_unique_email_wp'], 5, 3);
         add_filter('woocommerce_registration_errors', [$this, 'enforce_unique_email_wc'], 5, 3);
         add_filter('wp_pre_insert_user_data', [$this, 'guard_duplicate_email_insert'], 10, 4);
+
+        // Support trimmed whitespace, case-insensitive email, and normalized phone login on WP / WooCommerce forms
+        add_filter('authenticate', [$this, 'authenticate_trimmed_email_or_phone'], 18, 3);
+        add_filter('login_errors', [$this, 'sanitize_wp_login_error']);
+    }
+
+    /**
+     * Allow native WordPress & WooCommerce login forms to authenticate via trimmed
+     * email (case-insensitive) or normalized phone number without exposing account existence.
+     */
+    public function authenticate_trimmed_email_or_phone($user, $username, $password) {
+        if ($user instanceof WP_User || $user instanceof WP_Error) {
+            return $user;
+        }
+        $identifier = trim(sanitize_text_field((string) $username));
+        $pw         = (string) $password;
+        if ($identifier === '' || $pw === '') {
+            return $user;
+        }
+
+        $candidate = null;
+        if (is_email($identifier)) {
+            $candidate = $this->find_user_by_email_ci($identifier);
+        } elseif (PhoneNormalizer::is_phone_like($identifier)) {
+            $candidate = PhoneNormalizer::find_user_by_phone($identifier);
+        } elseif ($identifier !== (string) $username) {
+            $u = get_user_by('login', $identifier);
+            if ($u instanceof WP_User) {
+                $candidate = $u;
+            }
+        } else {
+            return $user;
+        }
+
+        if (!$candidate instanceof WP_User) {
+            return new WP_Error('invalid_credentials', __('Invalid email/phone or password.', 'jewelry-luxury'));
+        }
+        if (!wp_check_password($pw, $candidate->user_pass, (int) $candidate->ID)) {
+            return new WP_Error('invalid_credentials', __('Invalid email/phone or password.', 'jewelry-luxury'));
+        }
+        return $candidate;
+    }
+
+    public function sanitize_wp_login_error(string $error): string {
+        $lower = strtolower($error);
+        if (strpos($lower, 'deactivated') !== false || strpos($lower, 'locked') !== false || strpos($lower, 'blocked') !== false) {
+            return $error;
+        }
+        if (strpos($lower, 'incorrect') !== false || strpos($lower, 'unknown') !== false || strpos($lower, 'not registered') !== false) {
+            return __('Invalid email/phone or password.', 'jewelry-luxury');
+        }
+        return $error;
     }
 
     /* ========================================================================
@@ -912,7 +964,7 @@ final class GoogleOAuthService {
     public function authenticate_email_password(string $identifier, string $password, bool $remember = true): array|WP_Error {
         $identifier = trim(sanitize_text_field($identifier));
         if ($identifier === '' || $password === '') {
-            return new WP_Error('missing_credentials', 'Please enter your email address and password.', ['status' => 422]);
+            return new WP_Error('missing_credentials', 'Please enter your email/phone and password.', ['status' => 422]);
         }
 
         $login_target = $identifier;
@@ -921,15 +973,23 @@ final class GoogleOAuthService {
             if ($found instanceof WP_User) {
                 $login_target = $found->user_login;
             }
+        } elseif (PhoneNormalizer::is_phone_like($identifier)) {
+            $found = PhoneNormalizer::find_user_by_phone($identifier);
+            if ($found instanceof WP_User) {
+                $login_target = $found->user_login;
+            }
         }
 
         $auth = wp_authenticate($login_target, $password);
         if (is_wp_error($auth)) {
             $code = $auth->get_error_code();
-            if ($code === 'account_deactivated' || $code === 'aurum_login_locked') {
+            if ($code === 'account_deactivated') {
                 return new WP_Error($code, $auth->get_error_message(), ['status' => 403]);
             }
-            return new WP_Error('invalid_credentials', 'Incorrect email/username or password. Please check your details and try again.', ['status' => 401]);
+            if ($code === 'aurum_login_locked' || $code === 'ip_login_locked') {
+                return new WP_Error($code, $auth->get_error_message(), ['status' => 429]);
+            }
+            return new WP_Error('invalid_credentials', 'Invalid email/phone or password.', ['status' => 401]);
         }
 
         $this->complete_wp_login($auth, $remember);
@@ -939,19 +999,24 @@ final class GoogleOAuthService {
             'user_id'          => (int) $auth->ID,
             'display_name'     => $auth->display_name,
             'email'            => $auth->user_email,
+            'phone'            => (string) (get_user_meta((int) $auth->ID, 'billing_phone', true) ?: get_user_meta((int) $auth->ID, '_jl_phone', true)),
+            'roles'            => array_values((array) $auth->roles),
             'welcome_discount' => WelcomeDiscountService::instance()->get_user_discount((int) $auth->ID),
             'redirect_url'     => $myacc,
         ];
     }
 
     public function register_email_password(array $input, bool $perform_login = true): array|WP_Error {
-        $first    = trim(sanitize_text_field((string) ($input['first_name'] ?? $input['billing_first_name'] ?? '')));
-        $last     = trim(sanitize_text_field((string) ($input['last_name'] ?? $input['billing_last_name'] ?? '')));
-        $email    = self::normalize_email((string) ($input['email'] ?? ''));
-        $phone    = trim(sanitize_text_field((string) ($input['billing_phone'] ?? $input['phone'] ?? '')));
-        $password = (string) ($input['password'] ?? '');
-        $confirm  = (string) ($input['confirm_password'] ?? '');
-        $username = trim(sanitize_user((string) ($input['username'] ?? ''), true));
+        $first     = trim(sanitize_text_field((string) ($input['first_name'] ?? $input['billing_first_name'] ?? '')));
+        $last      = trim(sanitize_text_field((string) ($input['last_name'] ?? $input['billing_last_name'] ?? '')));
+        $email     = self::normalize_email((string) ($input['email'] ?? ''));
+        $raw_phone = trim(sanitize_text_field((string) ($input['billing_phone'] ?? $input['phone'] ?? '')));
+        $password  = (string) ($input['password'] ?? '');
+        $confirm   = (string) ($input['confirm_password'] ?? '');
+        $username  = trim(sanitize_user((string) ($input['username'] ?? ''), true));
+
+        $phone_norm = PhoneNormalizer::normalize($raw_phone);
+        $phone      = (!$phone_norm['empty'] && $phone_norm['valid']) ? $phone_norm['display'] : '';
 
         $field_errors = [];
         if (mb_strlen($first) < 2 || mb_strlen($first) > 80) {
@@ -963,18 +1028,15 @@ final class GoogleOAuthService {
         if ($email === '' || strlen($email) > 190 || !is_email($email)) {
             $field_errors['email'] = 'Please enter a valid email address.';
         }
+        if (!$phone_norm['valid']) {
+            $field_errors['billing_phone'] = $phone_norm['error'];
+        }
         $pw_err = self::validate_strong_password($password, $email, $first, $last);
         if ($pw_err !== null) {
             $field_errors['password'] = $pw_err;
         }
         if ($confirm === '' || $password !== $confirm) {
             $field_errors['confirm_password'] = 'Passwords do not match. Please re-enter your password.';
-        }
-        if ($phone !== '') {
-            $digits = preg_replace('/\D+/', '', $phone);
-            if (strlen($digits) < 7 || strlen($digits) > 15) {
-                $field_errors['billing_phone'] = 'Please enter a valid phone number.';
-            }
         }
 
         if (!empty($field_errors)) {
@@ -996,6 +1058,15 @@ final class GoogleOAuthService {
                 'existing_email' => true,
                 'google_linked'  => $has_google,
                 'field_errors'   => ['email' => $msg],
+            ]);
+        }
+
+        // Duplicate normalized E.164 phone enforcement
+        if (!$phone_norm['empty'] && PhoneNormalizer::find_user_by_phone($phone_norm['e164'])) {
+            $msg = 'An account with this phone number already exists. Please sign in with your phone number and password.';
+            return new WP_Error('duplicate_phone', $msg, [
+                'status'       => 409,
+                'field_errors' => ['billing_phone' => $msg],
             ]);
         }
 
@@ -1027,9 +1098,8 @@ final class GoogleOAuthService {
         update_user_meta($uid, 'shipping_first_name', $first);
         update_user_meta($uid, 'shipping_last_name', $last);
         update_user_meta($uid, 'billing_email', $email);
-        if ($phone !== '') {
-            update_user_meta($uid, 'billing_phone', $phone);
-            update_user_meta($uid, '_jl_phone', $phone);
+        if (!$phone_norm['empty']) {
+            $phone = PhoneNormalizer::sync_user_phone($uid, $phone_norm['e164']);
         }
         update_user_meta($uid, '_jl_account_status', 'active');
         update_user_meta($uid, '_jl_auth_provider', 'email');
@@ -1068,8 +1138,219 @@ final class GoogleOAuthService {
             'username'         => $username,
             'display_name'     => $full_name,
             'email'            => $email,
+            'phone'            => $phone,
+            'phone_e164'       => $phone_norm['e164'],
             'welcome_discount' => $welcome,
             'redirect_url'     => add_query_arg('jl_auth_msg', 'welcome_registered', $myacc),
+        ];
+    }
+
+    /**
+     * Self-service profile update strictly scoped to $user_id (zero-IDOR).
+     */
+    public function update_own_profile(int $user_id, array $input): array|WP_Error {
+        $u = get_userdata($user_id);
+        if (!$u instanceof WP_User) {
+            return new WP_Error('rest_not_logged_in', 'Authentication required.', ['status' => 401]);
+        }
+
+        $first     = isset($input['first_name']) ? trim(sanitize_text_field((string) $input['first_name'])) : trim((string) get_user_meta($user_id, 'first_name', true));
+        $last      = isset($input['last_name']) ? trim(sanitize_text_field((string) $input['last_name'])) : trim((string) get_user_meta($user_id, 'last_name', true));
+        $email     = array_key_exists('email', $input) ? self::normalize_email((string) $input['email']) : self::normalize_email((string) $u->user_email);
+        $raw_phone = array_key_exists('phone', $input)
+            ? trim(sanitize_text_field((string) $input['phone']))
+            : trim(sanitize_text_field((string) ($input['billing_phone'] ?? get_user_meta($user_id, 'billing_phone', true))));
+
+        $phone_norm = PhoneNormalizer::normalize($raw_phone);
+        $errors     = [];
+
+        if (mb_strlen($first) < 2 || mb_strlen($first) > 80) {
+            $errors['first_name'] = 'Please enter your first name (2 to 80 characters).';
+        }
+        if (mb_strlen($last) < 2 || mb_strlen($last) > 80) {
+            $errors['last_name'] = 'Please enter your last name (2 to 80 characters).';
+        }
+        if ($email === '' || strlen($email) > 190 || !is_email($email)) {
+            $errors['email'] = 'Please enter a valid email address.';
+        } else {
+            $email_owner = $this->find_user_by_email_ci($email);
+            if ($email_owner instanceof WP_User && (int) $email_owner->ID !== $user_id) {
+                $errors['email'] = 'This email address is already linked to another account.';
+            }
+        }
+        if (!$phone_norm['valid']) {
+            $errors['phone'] = $phone_norm['error'];
+        } elseif (!$phone_norm['empty']) {
+            $phone_owner = PhoneNormalizer::find_user_by_phone($phone_norm['e164'], $user_id);
+            if ($phone_owner instanceof WP_User) {
+                $errors['phone'] = 'This phone number is already linked to another account.';
+            }
+        }
+
+        if (!empty($errors)) {
+            return new WP_Error('validation_failed', reset($errors), ['status' => 422, 'errors' => $errors]);
+        }
+
+        $display = trim($first . ' ' . $last) ?: $u->display_name;
+        $upd     = wp_update_user([
+            'ID'           => $user_id,
+            'user_email'   => $email,
+            'first_name'   => $first,
+            'last_name'    => $last,
+            'display_name' => $display,
+        ]);
+        if (is_wp_error($upd)) {
+            return new WP_Error('update_failed', $upd->get_error_message(), ['status' => 422]);
+        }
+
+        update_user_meta($user_id, 'first_name', $first);
+        update_user_meta($user_id, 'last_name', $last);
+        update_user_meta($user_id, 'billing_first_name', $first);
+        update_user_meta($user_id, 'billing_last_name', $last);
+        update_user_meta($user_id, 'shipping_first_name', $first);
+        update_user_meta($user_id, 'shipping_last_name', $last);
+        update_user_meta($user_id, 'billing_email', $email);
+
+        $saved_phone = '';
+        if (array_key_exists('phone', $input) || array_key_exists('billing_phone', $input)) {
+            $saved_phone = PhoneNormalizer::sync_user_phone($user_id, $raw_phone);
+        } else {
+            $saved_phone = (string) get_user_meta($user_id, 'billing_phone', true);
+        }
+
+        if (isset($input['city'])) {
+            $city = trim(sanitize_text_field((string) $input['city']));
+            update_user_meta($user_id, 'billing_city', $city);
+            update_user_meta($user_id, 'shipping_city', $city);
+        }
+        if (isset($input['address_1'])) {
+            $addr = trim(sanitize_text_field((string) $input['address_1']));
+            update_user_meta($user_id, 'billing_address_1', $addr);
+            update_user_meta($user_id, 'shipping_address_1', $addr);
+        }
+
+        if (function_exists('jl_sync_client_record')) {
+            jl_sync_client_record($user_id);
+        }
+        Logger::info('profile_updated', sprintf('User #%d updated own profile.', $user_id), [], 'user', $user_id);
+
+        return [
+            'id'           => $user_id,
+            'display_name' => $display,
+            'first_name'   => $first,
+            'last_name'    => $last,
+            'email'        => $email,
+            'phone'        => $saved_phone,
+            'phone_e164'   => (string) get_user_meta($user_id, '_jl_phone_e164', true),
+            'city'         => (string) get_user_meta($user_id, 'billing_city', true),
+            'address_1'    => (string) get_user_meta($user_id, 'billing_address_1', true),
+        ];
+    }
+
+    /**
+     * Self-service password change requiring current password verification.
+     */
+    public function change_own_password(int $user_id, array $input): array|WP_Error {
+        $u = get_userdata($user_id);
+        if (!$u instanceof WP_User) {
+            return new WP_Error('rest_not_logged_in', 'Authentication required.', ['status' => 401]);
+        }
+
+        $current = (string) ($input['current_password'] ?? '');
+        $new     = (string) ($input['new_password'] ?? $input['password'] ?? '');
+        $confirm = (string) ($input['confirm_password'] ?? '');
+
+        if ($current === '' || !wp_check_password($current, $u->user_pass, $user_id)) {
+            Logger::security('password_change_wrong_current', sprintf('Failed current password check on password change for user #%d.', $user_id), [], 'user', $user_id);
+            return new WP_Error('invalid_current_password', 'Current password is incorrect.', [
+                'status'       => 403,
+                'field_errors' => ['current_password' => 'Current password is incorrect.'],
+            ]);
+        }
+
+        $pw_err = self::validate_strong_password($new, $u->user_email);
+        if ($pw_err !== null) {
+            return new WP_Error('weak_password', $pw_err, [
+                'status'       => 422,
+                'field_errors' => ['new_password' => $pw_err],
+            ]);
+        }
+        if ($confirm === '' || $new !== $confirm) {
+            return new WP_Error('password_mismatch', 'New passwords do not match.', [
+                'status'       => 422,
+                'field_errors' => ['confirm_password' => 'New passwords do not match.'],
+            ]);
+        }
+        if (hash_equals($current, $new)) {
+            return new WP_Error('password_unchanged', 'New password must be different from your current password.', [
+                'status'       => 422,
+                'field_errors' => ['new_password' => 'New password must be different from your current password.'],
+            ]);
+        }
+
+        wp_set_password($new, $user_id);
+        if (class_exists('WP_Session_Tokens')) {
+            \WP_Session_Tokens::get_instance($user_id)->destroy_all();
+        }
+        $fresh_user = get_userdata($user_id);
+        if ($fresh_user instanceof WP_User) {
+            $this->complete_wp_login($fresh_user, true);
+        }
+
+        Logger::security('password_changed', sprintf('User #%d changed password securely.', $user_id), [], 'user', $user_id);
+        return ['changed' => true, 'message' => 'Your password has been updated securely.'];
+    }
+
+    /**
+     * Initiate Forgot Password email dispatch cleanly (anti-enumeration uniform response).
+     */
+    public function request_password_reset(string $identifier): array|WP_Error {
+        $trimmed = trim(sanitize_text_field($identifier));
+        if ($trimmed === '') {
+            return new WP_Error('missing_identifier', 'Please enter your email address or phone number.', ['status' => 422]);
+        }
+
+        $user = null;
+        if (is_email($trimmed)) {
+            $user = $this->find_user_by_email_ci($trimmed);
+        } elseif (PhoneNormalizer::is_phone_like($trimmed)) {
+            $user = PhoneNormalizer::find_user_by_phone($trimmed);
+        } else {
+            $cand = get_user_by('login', $trimmed);
+            if ($cand instanceof WP_User) {
+                $user = $cand;
+            }
+        }
+
+        if ($user instanceof WP_User && !$this->is_deactivated((int) $user->ID) && function_exists('retrieve_password')) {
+            @retrieve_password($user->user_login);
+            Logger::security('password_reset_requested', sprintf('Dispatched password reset for user #%d.', $user->ID), [], 'user', (int) $user->ID);
+        } else {
+            Logger::security('password_reset_probe', 'Password reset requested for unrecognized or deactivated identifier.');
+        }
+
+        return [
+            'sent'    => true,
+            'message' => 'If an active account matches those details, a password reset link has been sent to the registered email.',
+        ];
+    }
+
+    public function logout_current_user(): array {
+        $uid = get_current_user_id();
+        if ($uid > 0) {
+            if (function_exists('wp_destroy_current_session')) {
+                wp_destroy_current_session();
+            }
+            if (!headers_sent()) {
+                wp_clear_auth_cookie();
+            }
+            wp_set_current_user(0);
+            Logger::security('user_logged_out', sprintf('User #%d signed out cleanly.', $uid), [], 'user', $uid);
+        }
+        return [
+            'logged_out' => true,
+            'rest_nonce' => wp_create_nonce('wp_rest'),
+            'message'    => 'You have been signed out safely.',
         ];
     }
 }

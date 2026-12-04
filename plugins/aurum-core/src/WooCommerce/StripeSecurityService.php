@@ -271,14 +271,18 @@ final class StripeSecurityService {
             return $result;
         }
         $route = $request->get_route();
-        if (strpos($route, '/wc/store/v1/checkout') === false && strpos($route, '/wc-stripe/') === false) {
+        $is_checkout_route = strpos($route, '/wc/store/v1/checkout') !== false
+            || strpos($route, '/wc-stripe/') !== false
+            || strpos($route, '/aurum/v1/checkout/payment-intent') !== false
+            || strpos($route, '/aurum/v1/checkout/finalize') !== false;
+        if (!$is_checkout_route) {
             return $result;
         }
         if (is_user_logged_in() && current_user_can('manage_options')) {
             return $result;
         }
 
-        $rl = RateLimiterFirewall::instance()->check_auth_rate_limit('checkout_card', 12, 600);
+        $rl = RateLimiterFirewall::instance()->check_auth_rate_limit('checkout_card', 20, 600);
         if (is_wp_error($rl)) {
             Logger::security('store_api_checkout_rate_limited', 'Blocked excessive Store API / Stripe checkout attempts.', ['route' => $route]);
             return $rl;

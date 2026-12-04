@@ -48,6 +48,7 @@ final class Plugin {
         \Aurum\Core\Auth\GoogleOAuthService::instance()->register_hooks();
         \Aurum\Core\Promotions\WelcomeDiscountService::instance()->register_hooks();
         \Aurum\Core\WooCommerce\StripeSecurityService::instance()->register_hooks();
+        \Aurum\Core\Media\Rotation360Service::instance()->register_hooks();
 
         // Run schema migrations safely on version bump
         add_action('init', [$this, 'maybe_migrate'], 4);
